@@ -62,7 +62,7 @@ Options of `build_check`, given as `VAR=VALUE` after the job name:
 |---|---|
 | `smoke` | toolchain, `bubblewrap`, and `lake check [--paranoid]` on a dependency-free project |
 | `build_check` | the build and `lake check` of Foundation, described above |
-| `checkers` | runs bundled checkers one at a time on the export `build_check` saved, each sandboxed as Lake sandboxes it, with a watchdog that kills a checker before it fills the allocation's memory (`FFL_CHECKERS=con-leche:con-ron`, `--gpus 2` for 800 GB) |
+| `checkers` | runs bundled checkers one at a time on the export `build_check` saved, each sandboxed as Lake sandboxes it, with caps on time and memory so that a checker is stopped before it fills the allocation. `FFL_CHECKERS` lists the runs and their arguments, `FFL_EXPORT_DECLS` narrows the export to a few declarations and what they depend on; see the head of the script |
 | `diag_paranoid` | records why `leanchecker-paranoid` cannot start on RIKYU |
 
 ## What to expect (Lean v4.36.0, commit `d2404cef`, measured 2026-11-27)
@@ -76,12 +76,20 @@ Options of `build_check`, given as `VAR=VALUE` after the job name:
     level 3, and the nodes' kernel has 64 KiB pages, on which that allocator cannot place its guard
     pages. No environment variable changes this; `diag_paranoid` records the evidence. It has to run
     on a machine with 4 KiB pages, on the saved export (`lake check --paranoid --from-export`).
-  - `nanoda` runs for 34 minutes, grows to 400 GiB, and panics with `index 2147483648 exceeds 31-bit
-    capacity` in all four of its threads. Nothing in that is specific to RIKYU, but it has not been
-    reproduced elsewhere.
   - `lean4lean` passes in 4 minutes.
-  - `con-leche` and `con-ron` do not finish: each reaches 760 GiB after 18 minutes on a 2-GPU
-    (800 GB) allocation. A whole node (1.6 TB) has not been tried.
+  - `nanoda`, `con-leche` and `con-ron` never finish twelve theorems of Foundation. The smallest
+    case is `FFL.FirstOrder.Arithmetic.Bootstrapping.consistent_eq`, a `rfl`: on the export of that
+    theorem alone Lean's kernel accepts in 2 minutes and lean4lean in 16 seconds, while the three
+    keep one thread busy and grow. nanoda allows 2^31 terms per declaration and panics there
+    (`index 2147483648 exceeds 31-bit capacity`, about 100 GiB per thread); con-leche and con-ron
+    grow until memory runs out, and 800 GB is not enough. This is not specific to RIKYU. The
+    report lists the twelve and the runs that isolate them:
+
+    ```
+    rikyu/rikyu.sh submit checkers --yes FFL_CHECKER_SECONDS=200 FFL_CHECKER_GB=150 \
+      FFL_EXPORT_DECLS=FFL.FirstOrder.Arithmetic.Bootstrapping.consistent_eq \
+      FFL_CHECKERS=leanchecker:lean4lean:nanoda+num_threads=16:con-ron+--progress=1
+    ```
 - **Memory is the limit that bites.** A checker that reaches the allocation's memory limit is not
   killed: the job crawls on in reclaim, and keeps being billed until its time limit. Give checkers
   2 GPUs (800 GB) or run them through `checkers`, whose watchdog stops them.
@@ -137,4 +145,7 @@ Consequences the scripts are built around:
 | `sacct.txt` | Slurm's accounting of the job (written by `rikyu.sh fetch`) |
 | `job.log`, `slurm-<jobid>.out` | phase boundaries; everything the job printed |
 
-`report.py` turns these into `report.html`.
+`report.py` turns these into `report.html`, in Japanese and English with a switch on the page. Runs
+of the same commit that were fetched next to it are quoted too: builds with other core counts,
+`checkers` runs, `diag_paranoid`. The analysis section is the one part written by hand; it is kept in
+`rikyu/analysis/<run>.ja.html` and `<run>.en.html`.

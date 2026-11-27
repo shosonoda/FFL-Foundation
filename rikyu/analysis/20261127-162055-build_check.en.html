@@ -1,0 +1,97 @@
+<h3>Conclusions</h3>
+<ul>
+<li><strong>The build succeeds.</strong> With Mathlib taken from its cache, the 320 modules of Foundation build in <strong>6 min 31 s</strong> on a compute node (1 GPU = 32 cores and 400 GB). Fetching the dependencies included, the job reaches the end of the build about 8 minutes after it starts, for about 40 yen.</li>
+<li><strong><span class="mono">lake check</span> (Lean's own kernel) passes</strong>, in 7 min 55 s; the axioms used are <span class="mono">propext, Quot.sound, Classical.choice</span>.</li>
+<li><strong><span class="mono">lake check --paranoid</span> does not pass.</strong> Of the five additional checkers only lean4lean accepts. None of the others found a wrong proof: they do not get to the end. There are two separate causes.
+  <ul>
+  <li><span class="mono">leanchecker-paranoid</span> aborts on start under RIKYU's kernel, whose pages are 64 KiB. This is <strong>an incompatibility specific to RIKYU</strong>, and no setting avoids it.</li>
+  <li><span class="mono">nanoda</span>, <span class="mono">con-leche</span> and <span class="mono">con-ron</span> <strong>never finish checking a few theorems of Foundation</strong> (twelve that we identified). The one-line theorem <span class="mono">consistent_eq</span>, proved by <span class="mono">rfl</span>, is enough: taken alone, none of the three finishes it, while Lean's own kernel accepts the same export in about two minutes and lean4lean in 16 seconds. <strong>This is a matter of checker and declaration, not of RIKYU</strong> (see "Why nanoda, con-leche and con-ron do not finish" below).</li>
+  </ul></li>
+<li><strong>What limits the build is the serial part of the import graph, not the number of cores.</strong> The critical path, the longest chain of imports, takes 6 min 24 s, almost exactly the measured build time. Measured builds agree: beyond 8 cores the build time does not change.</li>
+<li><strong>What limits the check is that it is sequential and single-threaded.</strong> The checkers run one after another. lean4lean and Lean's kernel use one thread, and Lake fixes nanoda at four. con-leche and con-ron start several workers, but with only about twelve heavy declarations they use about twelve cores. At no point are the 32 cores busy.</li>
+</ul>
+
+<h3>Why nanoda, con-leche and con-ron do not finish</h3>
+<p>We ran the three checkers one at a time on the saved export, with their progress output on and with caps on time and memory, and read nanoda's source. The runs are listed in <a href="#checkers">the table of additional measurements</a> under "lake check in detail".</p>
+<ul>
+<li><strong>Almost every check finishes quickly.</strong> con-ron parses the whole export (251,389 declarations) in 5 seconds and installs it in 90; of the 247,701 checks that follow, 217,706 are done within 40 seconds and 247,689 within 300 seconds of the start. <strong>The remaining twelve never finish</strong>, and while they run the process memory grows by about 1.4 GiB per second (270 GiB at 300 s). The memory is being eaten by these few declarations in flight.</li>
+<li><strong>The twelve are all theorems of Foundation</strong>, around the incompleteness theorems: the diagonal lemma, the consistency sentences, local reflection, and the classification of provability logics.
+  <div class="table-wrap"><table>
+  <thead><tr><th>Declaration (without the <span class="mono">FFL.</span> prefix)</th><th>Source</th></tr></thead>
+  <tbody>
+  <tr><td class="mono">FirstOrder.Arithmetic.Bootstrapping.consistent_eq</td><td class="mono">FirstOrder/Incompleteness/Consistency.lean:84</td></tr>
+  <tr><td class="mono">FirstOrder.Arithmetic.parameterized_diagonal</td><td class="mono">FirstOrder/Arithmetic/Bootstrapping/FixedPoint.lean:292</td></tr>
+  <tr><td class="mono">FirstOrder.Arithmetic.consistent_unprovable</td><td class="mono">FirstOrder/Incompleteness/Second.lean:19</td></tr>
+  <tr><td class="mono">FirstOrder.Arithmetic.inconsistent_unprovable</td><td class="mono">FirstOrder/Incompleteness/Second.lean:27</td></tr>
+  <tr><td class="mono">FirstOrder.Arithmetic.inconsistent_independent</td><td class="mono">FirstOrder/Incompleteness/Second.lean:31</td></tr>
+  <tr><td class="mono">FirstOrder.Arithmetic.height_union_incon_eq_one</td><td class="mono">FirstOrder/Incompleteness/ProvabilityAbstraction/Height.lean:109</td></tr>
+  <tr><td class="mono">FirstOrder.Arithmetic.strictlyWeakerThan_localReflection</td><td class="mono">FirstOrder/Incompleteness/Reflection/Local.lean:32</td></tr>
+  <tr><td class="mono">FirstOrder.Arithmetic.localReflection_Pi1_equiv_con</td><td class="mono">FirstOrder/Incompleteness/Reflection/Local.lean:38</td></tr>
+  <tr><td class="mono">FirstOrder.Theory.instSoundOnStandardRefutabilityJeroslow…</td><td>(an instance with a generated name)</td></tr>
+  <tr><td class="mono">ProvabilityLogic.provabilityLogicRelativeTo_add_incon_eq</td><td class="mono">ProvabilityLogic/GLPlusBoxBot/Arithmetic.lean:75</td></tr>
+  <tr><td class="mono">ProvabilityLogic.trace_provabilityLogic_add_con_eq_univ</td><td class="mono">ProvabilityLogic/Classification/General.lean:183</td></tr>
+  <tr><td class="mono">ProvabilityLogic.trace_provabilityLogic_add_con_self_eq</td><td class="mono">ProvabilityLogic/Classification/General.lean:269</td></tr>
+  </tbody></table></div></li>
+<li><strong>The smallest reproduction is <span class="mono">consistent_eq</span>.</strong> Its source is the single line <span class="mono">theorem consistent_eq : T.consistent = T.standardProvability.con := rfl</span>: the kernel has to unfold definitions until both sides are the same sentence of arithmetic. On the export of this theorem and what it depends on (94 MB, 13,881 records):
+  <ul>
+  <li>Lean's own kernel accepts in 1 min 56 s, lean4lean in 16 s.</li>
+  <li>nanoda (16 threads) keeps one thread busy after everything else is done, and its memory keeps growing (stopped after 200 s).</li>
+  <li>con-ron and con-leche finish 13,333 of the 13,334 checks within two minutes; the last one, which is <span class="mono">consistent_eq</span>, is still running at 200 s, with 28 to 44 GiB by then. con-ron with <span class="mono">--trusted</span> does the same (60 GiB).</li>
+  </ul></li>
+<li><strong>With all twelve, about ten threads get stuck.</strong> On the export of the twelve and what they depend on (121 MB), Lean's kernel accepts in 2 min 06 s and lean4lean in 20 s. nanoda (16 threads) uses 12 cores from the start and still 10 after 100 s, and reaches 150 GiB at 165 s. con-ron reaches 150 GiB at 102 s with all twelve still being checked, and con-leche reaches the same at 88 s.</li>
+<li><strong>nanoda's <span class="mono">exceeds 31-bit capacity</span> is this state reaching a hard limit.</strong> In the source of nanoda 0.4.17 (<span class="mono">src/util.rs:42-55</span>) a term is addressed by a 32-bit index whose top bit has another use, so the check of one declaration can create at most 2<sup>31</sup> new terms. The table of terms is built afresh for every declaration (<span class="mono">check_declar</span> → <span class="mono">with_tc_and_declar</span>), and nothing accumulates from one declaration to the next. The four panics of the main job therefore mean four declarations that each produced more than 2<sup>31</sup> terms. At about 50 bytes a term that is about 100 GiB per thread, which matches the 400 GiB we measured. Lake fixes the number of threads at four, so once each of the four is caught on a heavy declaration the remaining checks stop too. More memory does not move this limit. With 32 threads instead (which cannot be set through Lake), another worker overflowed its stack after 19 seconds and the run aborted: presumably it met a different, deeply recursive declaration before the workers were all caught on the heavy ones. More threads do not let it finish either.</li>
+<li><strong>con-leche and con-ron have no such limit and grow until memory runs out.</strong> On an 800 GB allocation they reach 760 GiB after 18 minutes without finishing, and how much they would need is unknown. Fewer workers do not help (<span class="mono">--jobs=4</span>: 147 GiB at 420 s), nor does leaving out the certificate checks (<span class="mono">--trusted</span>: 333 GiB at 330 s).</li>
+<li><strong>Why these theorems (an inference).</strong> Each of them makes the kernel establish that two very large sentences, built from the arithmetized provability predicate, are equal by definition. Lean's kernel and lean4lean unfold only as much as the comparison needs; nanoda, con-leche and con-ron apparently unfold far more on these declarations, and their term tables grow without bound. We did not determine at which reduction step they diverge, and we did not check one by one whether the other eleven depend on the same equation as <span class="mono">consistent_eq</span>.</li>
+</ul>
+<p>So this is not a question of RIKYU's speed or allocations, and we expect it on any machine. RIKYU's limits only decide how the failure looks: nanoda reaches its own cap at about 100 GiB per thread, and con-leche and con-ron use up whatever memory the job has.</p>
+
+<h3>The build: why only 3.7 of 32 cores are used</h3>
+<ul>
+<li>The 6 min 31 s of the build use 1,467 s of CPU time: 3.7 cores on average, 12% of the 32 allocated. For more than 70% of the build one or two <span class="mono">lean</span> processes are running.</li>
+<li>The build times Lake reports for the modules add up to 15 min 10 s, but the longest path in the import graph has 80 modules and takes 6 min 24 s, and the build cannot be shorter than that. Heavy modules sit in series on it: <span class="mono">Arithmetic.Bootstrapping.Syntax.Term.Basic</span> (66 s), <span class="mono">Term.Functions</span> (56 s), <span class="mono">HFS.Seq</span> (25 s).</li>
+<li>Builds of the same commit in other jobs, with the number of cores varied, give 22 min 28 s on 1 core, 8 min 23 s on 4, 6 min 48 s on 8, 6 min 25 s on 16, 6 min 31 s on 32, 6 min 21 s on 64 and 6 min 50 s on 144: beyond 8 cores the differences are within the noise. 144 cores (a whole node, 4 GPUs) are no faster and cost four times as much. Each point was measured once, so differences of a few percent mean nothing.</li>
+<li>Below 4 cores the build is slower than the estimate because a <span class="mono">lean</span> process uses several threads within one module (CPU time over the sum of module times is 1.6 threads on average), so the estimate's assumption of one core per module fails when cores are few.</li>
+<li>Hence the build of this repository gets faster on RIKYU not with a larger allocation but with (1) faster single cores, or (2) changes in the project that split the heavy modules and shorten the serial chain. We did not compare single-core speed with other machines.</li>
+<li>Memory during the build peaks at 14 GiB over all processes (12.7 GiB for one module) and 40 GiB with the page cache, far below the 400 GB allocated.</li>
+</ul>
+
+<h3>Storage and network</h3>
+<ul>
+<li>The build ran in scratch on the compute node, <span class="mono">/tmp</span> (NVMe). Time stalled on I/O during the build (PSI) is about 0%: storage is not a bottleneck. A rebuild with nothing changed (3,024 jobs whose traces are checked) takes 1.4 s, and verifying that all of Mathlib (18,249 jobs) is there from the cache takes 3.4 s.</li>
+<li>Group storage, <span class="mono">/data1</span> (Lustre on HDD), is fast enough for one large file: writing the tar of all dependencies (7.5 GB) took 10 s and restoring it 8 to 17 s. We keep tars there instead of many small files (we did not measure that comparison ourselves).</li>
+<li>The first fetch of the dependencies takes 68 s: about 46 s to fetch 15 packages with git, one after another; about 9 s to build the <span class="mono">cache</span> executable; and about 11 s to download and unpack the 9,117 files of Mathlib's cache (about 460 MB received, at up to 65 MB/s). Later jobs restore the tar instead, and this all but disappears.</li>
+<li>Unpacking the toolchain (a 3.2 GB tar) takes 2 to 6 s.</li>
+</ul>
+
+<h3><span class="mono">lake check --paranoid</span>: where the time and the memory go</h3>
+<ul>
+<li>Resolving dependencies takes 2 s, checking the build and exporting 64 s (one thread; the export is 1.2 GB and about 250,000 declarations). Up to here the work is light.</li>
+<li>lean4lean accepts in 4 minutes (one thread, 1.8 GiB). Lean's own kernel takes 6 min 9 s on its own (one thread).</li>
+<li>nanoda grew by about 0.2 GiB per second for 34 minutes, reached the 400 GiB limit of the allocation, and then failed on its capacity.</li>
+<li>On the 1-GPU allocation con-leche reached the 400 GiB limit and then barely advanced, waiting on memory reclaim (the sampler, in the same cgroup, stalled with it). During this phase 460 GB were read back from storage: pages that had been evicted were being read in again and again. A job at its memory limit is not killed; it crawls on and is billed until its time limit. We cancelled this one by hand after 17 minutes, so it never got to con-ron and to Lean's kernel.</li>
+<li>The checkers are independent of one another but run in sequence, so even with 32 cores allocated the check uses 1 to 4 cores for most of its time.</li>
+</ul>
+
+<h3>Why <span class="mono">leanchecker-paranoid</span> does not run on RIKYU</h3>
+<ul>
+<li>It is the one binary linked against the allocator mimalloc at secure level 3, with guard pages (<span class="mono">src/runtime/CMakeLists.txt</span> of Lean v4.36.0: <span class="mono">-DMI_SECURE=3</span>). The regular <span class="mono">leanchecker</span> is at level 0.</li>
+<li>The kernel of RIKYU's compute and login nodes has 64 KiB pages (<span class="mono">7.0.0-1025-nvidia-64k</span>). The binary dies before it prints <span class="mono">--help</span>, with <span class="mono">corrupted free list entry</span> or SIGSEGV, right after a series of <span class="mono">mprotect(PROT_NONE)</span> calls of 64 KiB each, which set guard pages. mimalloc's own pages are normally 64 KiB, so a guard of one OS page presumably covers a whole page.</li>
+<li>With an LD_PRELOAD that reports a 4 KiB page size, mimalloc itself says <span class="mono">secure level 3, but failed to commit guard page</span> and the binary dies again. That is direct evidence that the page size is the cause. The secure level is a compile-time setting; no environment variable lowers it.</li>
+<li>KVM is not open to ordinary users, and <span class="mono">qemu-user</span> could not provide 4 KiB pages either. To pass this checker on RIKYU, Lean has to change or the binary has to be rebuilt. The evidence is under "Diagnosis of leanchecker-paranoid" in the logs.</li>
+</ul>
+
+<h3>What this means for using RIKYU</h3>
+<ul>
+<li><strong>One GPU is enough.</strong> The work uses no GPU (0% busy) and 12% of the 32 cores, but RIKYU allocates by the GPU, so this is the minimum. Two or more GPUs do not make the build faster.</li>
+<li><strong>A job that reaches its memory limit crawls instead of dying.</strong> Work whose memory can grow without bound, as these checkers' does, is billed until the time limit. <span class="mono">rikyu/checkers.sbatch</span> watches the process memory and stops a run that comes close to the limit.</li>
+<li><strong>The cost is small.</strong> A build plus <span class="mono">lake check</span> costs about 80 yen (about 16 minutes). All the work reported here (smoke tests, diagnosis, the builds with varied cores, and the investigation of the checkers: 23 jobs) came to 6.10 GPU-hours and 1,830 yen. About 190 yen of that were checks that should not have run: in the jobs with varied cores, the setting that skips the check had not taken effect (they were cancelled when noticed).</li>
+<li><strong>Mind the 64 KiB pages.</strong> Binaries that assume 4 KiB pages may not run (here, <span class="mono">leanchecker-paranoid</span>), and <span class="mono">write_bytes</span> in <span class="mono">/proc/&lt;pid&gt;/io</span> is rounded up to whole pages, several times too high for small files.</li>
+<li><strong><span class="mono">bubblewrap</span> is not installed</strong>, but unprivileged user namespaces are enabled, so the binary taken from Ubuntu's package runs the sandbox of <span class="mono">lake check</span>.</li>
+</ul>
+
+<h3>What can be done next</h3>
+<ol>
+<li><strong>Make the twelve lighter in Foundation.</strong> Stating <span class="mono">consistent_eq</span> so that it does not rest on unfolding, or sealing the large arithmetized definitions so that a kernel does not unfold them, may let nanoda, con-leche and con-ron through. Whether a change works can be tested in a few minutes and for a few dozen yen: pass the declarations to <span class="mono">rikyu/checkers.sbatch</span> in <span class="mono">FFL_EXPORT_DECLS</span>.</li>
+<li><strong>Report it to the checkers.</strong> There is a minimal reproduction, the export of <span class="mono">consistent_eq</span> alone (94 MB): a <span class="mono">rfl</span> that Lean's kernel accepts in two minutes and that they do not finish. For nanoda it is a case that reaches the 2<sup>31</sup> limit; for con-leche and con-ron, one whose memory grows without bound.</li>
+<li><strong><span class="mono">leanchecker-paranoid</span></strong> needs a Linux machine with 4 KiB pages. <span class="mono">lake check --paranoid --from-export</span> can be run there on the export saved on RIKYU (<span class="mono">foundation-export-&lt;commit&gt;.ndjson.zst</span>, 210 MB). That it does not run on a kernel with 64 KiB pages is worth reporting to Lean (<span class="mono">rikyu/diag_paranoid.sbatch</span> reproduces it).</li>
+</ol>

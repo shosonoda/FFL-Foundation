@@ -9,6 +9,7 @@
 #                                                submit rikyu/<job>.sbatch (pushes first)
 #       --gpus N         1..4; one GPU brings 32 cores and 400 GB (default 1)
 #       --time HH:MM:SS  time limit (default: the script's #SBATCH --time)
+#       --commit REV     the commit the job clones and keys its caches by (default: HEAD)
 #       --yes            really submit; without it the command only prints what it would do
 #   rikyu/rikyu.sh status [run]                  queue, phases and live resource use of a run
 #   rikyu/rikyu.sh wait [run]                    block until the run's job has ended, then show status
@@ -54,12 +55,13 @@ submit)
   job=${1:?job name}; shift
   script=$ROOT/rikyu/$job.sbatch
   [ -f "$script" ] || { echo "no such job: $script" >&2; exit 1; }
-  gpus=1 yes=0 vars=()
+  gpus=1 yes=0 vars=() rev=HEAD
   time=$(sed -n 's/^#SBATCH --time=//p' "$script")
   while [ $# -gt 0 ]; do
     case $1 in
       --gpus) gpus=$2; shift 2 ;;
       --time) time=$2; shift 2 ;;
+      --commit) rev=$2; shift 2 ;;
       --yes) yes=1; shift ;;
       *[[:space:],]*) echo "bad argument '$1': one VAR=VALUE per argument, without spaces or commas" >&2; exit 1 ;;
       *=*) vars+=("$1"); shift ;;
@@ -73,7 +75,7 @@ submit)
   cpus=$(( gpus == 4 ? 144 : gpus * 32 ))
   run=$(date +%Y%m%d-%H%M%S)-$job
   toolchain=$(cat "$ROOT/lean-toolchain")
-  commit=$(git -C "$ROOT" rev-parse HEAD)
+  commit=$(git -C "$ROOT" rev-parse "$rev^{commit}")
   url=$(git -C "$ROOT" remote get-url origin)
   exports="ALL,FFL_BASE=$BASE_ABS,FFL_BIG=$RIKYU_BIG,FFL_RUN=$run,FFL_TOOLCHAIN=$toolchain,FFL_COMMIT=$commit,FFL_REPO_URL=$url,FFL_YEN_PER_GPU_HOUR=$YEN"
   for v in ${vars[@]+"${vars[@]}"}; do exports+=",$v"; done

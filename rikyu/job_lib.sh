@@ -137,6 +137,20 @@ setup_bwrap() {
     sh -c 'echo "sandbox ok: uid=$(id -u) home-entries=$(ls /home | wc -l)"'
 }
 
+# Check out $FFL_COMMIT into DIR and restore the dependencies and the build that `build_check` saved
+# for it, so that tools which load the project's `.olean` files can run without building anything.
+restore_project() {  # DIR
+  local dir=$1 deps build
+  mkdir -p "$dir" && cd "$dir" || return 1
+  git init -q . && git remote add origin "${FFL_REPO_URL:?}" || return 1
+  git fetch -q --depth 1 origin "${FFL_COMMIT:?}" && git checkout -q FETCH_HEAD || return 1
+  deps=$FFL_BIG/cache/lake-packages-$(sha256sum lake-manifest.json | cut -c1-16)-$ARCH.tar
+  build=$FFL_BIG/cache/foundation-build-${FFL_COMMIT:0:12}-$ARCH.tar
+  [ -f "$deps" ] && [ -f "$build" ] || { echo "missing $deps or $build: run build_check on this commit first"; return 1; }
+  mkdir -p .lake && tar -xf "$deps" -C .lake && tar -xf "$build" -C .lake || return 1
+  git log -1 --format='%H %s'
+}
+
 # After the toolchain is in place: put the real binaries ahead of elan's shims, because a sandbox
 # that does not pass ELAN_HOME on cannot resolve the shims.
 use_toolchain_bin() {
