@@ -46,3 +46,32 @@ Delegate matching work to these roles when the client exposes them:
 
 - `lean4-proof-writer`: formalize a new Lean proof from an already-decided mathematical plan.
 - `lean4-proof-refactorer`: clean up an existing proof that already compiles without `sorry`.
+
+## RIKYU
+
+This fork is built and checked on RIKYU, RIKEN R-CCS's GB200 cluster. `rikyu/rikyu.sh` drives it from
+the local machine; read [`rikyu/README.md`](rikyu/README.md) before running anything there. Account
+settings and keys are in `localdata/` (git-ignored; template `rikyu/rikyu.env.example`) and never go
+into a tracked file, a log, or a prompt.
+
+- **Compute nodes only.** Work runs as Slurm batch jobs submitted with
+  `rikyu/rikyu.sh submit <job> --yes`; the login node is for `ssh`, `squeue` and reading logs. A
+  batch job survives a dropped connection, so no `tmux` is needed.
+- **`--gpus` is what is billed**, 300 yen per GPU-hour, also for CPU-only work: 1 GPU brings 32 cores
+  and 400 GB. `submit` refuses a job whose worst-case cost (GPUs × time limit) exceeds
+  `RIKYU_BUDGET_YEN`; `rikyu/rikyu.sh cost` shows what has been spent.
+- **Build in node-local scratch** (`/tmp`, NVMe), never on `/data1`, which is HDD-backed Lustre. What
+  must persist goes to group storage (`RIKYU_BIG`) as a few large tars; the 50 GB home holds scripts
+  only.
+- **Mathlib comes from its cache** (`lake exe cache get`), never from source; `build_check` aborts
+  rather than compile it.
+- **Progress and results:** `rikyu/rikyu.sh status` while a job runs, `rikyu/rikyu.sh report` for the
+  HTML report of a run (`rikyu/runs/<run>/report.html`, git-ignored).
+- **`lake check` passes on RIKYU; `lake check --paranoid` does not** (Lean v4.36.0):
+  `leanchecker-paranoid` aborts on start under the nodes' 64 KiB-page kernel, and `nanoda` runs out
+  of its own index space after 34 minutes and 400 GiB. Do not work around either by swapping a
+  checker binary without the user's say-so. See the README.
+- **Give checkers memory, not cores.** They run one after another on 1 to 16 threads, and a job
+  that reaches its memory limit crawls instead of failing, billed until its time limit.
+- On the local machine, delegate log reading and other bulky work to subagents; the report script
+  and `status` exist so that logs need not be read in full.

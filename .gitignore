@@ -16,3 +16,5 @@ import_graph.html
 .envrc
 
 private/
+localdata/
+rikyu/runs/
