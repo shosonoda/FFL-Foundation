@@ -67,11 +67,16 @@ into a tracked file, a log, or a prompt.
   rather than compile it.
 - **Progress and results:** `rikyu/rikyu.sh status` while a job runs, `rikyu/rikyu.sh report` for the
   HTML report of a run (`rikyu/runs/<run>/report.html`, git-ignored).
-- **`lake check` passes on RIKYU; `lake check --paranoid` does not** (Lean v4.36.0):
-  `leanchecker-paranoid` aborts on start under the nodes' 64 KiB-page kernel, and `nanoda`,
-  `con-leche` and `con-ron` never finish twelve theorems around `consistent_eq`, on any machine.
-  Do not work around either by swapping a checker binary without the user's say-so. See the README
-  and the published report.
+- **`lake check` passes on RIKYU; `lake check --paranoid` does not** (Lean v4.36.0), for two
+  reasons outside Foundation: `leanchecker-paranoid` aborts on start under the nodes' 64 KiB-page
+  kernel, and `nanoda` overflows its stack on a proof in Lean's own `Std.Time`. Do not work around
+  either by swapping a checker binary without the user's say-so. See the README and the published
+  report.
+- **Keep proofs checkable by the external kernels.** `con-leche`, `con-ron` and `nanoda` do not
+  finish a `rfl`, or a `simp` that unfolds a definition, when it identifies two differently built
+  copies of a large formula (the provability predicate, a fixed point, their codes). Rewrite with a
+  small named equation instead, or state the step for a general argument; test with
+  `lake env leanexport Foundation -- <declaration>` and `con-ron --progress=1`.
 - **Give checkers memory, not cores.** They run one after another on 1 to 16 threads, and a job
   that reaches its memory limit crawls instead of failing, billed until its time limit.
 - On the local machine, delegate log reading and other bulky work to subagents; the report script

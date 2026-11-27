@@ -337,6 +337,57 @@ def checker_runs():
     return rows
 
 
+def other_checks(main_commit):
+    """`lake check` phases of `build_check` runs made on other commits (the fix in Foundation):
+    for each, the steps with their time, verdict and peak process memory."""
+    out = []
+    base = os.path.dirname(RUN)
+    for name in sorted(os.listdir(base)):
+        d = os.path.join(base, name)
+
+        def text(f):
+            try:
+                with open(os.path.join(d, f), encoding="utf-8", errors="replace") as h:
+                    return h.read()
+            except OSError:
+                return ""
+
+        commit = text("commit").strip()
+        log = text("check.log")
+        if d == RUN or not name.endswith("-build_check") or not commit or commit == main_commit or not log:
+            continue
+        phases = [json.loads(l) for l in text("phases.jsonl").splitlines() if l.startswith("{")]
+        c = next((p for p in phases if p.get("phase") == "check"), None)
+        start = re.search(r"# start ([\d.]+)", log)
+        if not c or not start:
+            continue
+        t0 = float(start.group(1))
+        lines = [(float(m.group(1)), m.group(2)) for m in re.finditer(r"^\[\s*([\d.]+)\] (.*)$", log, re.M)]
+        marks = [(t, x) for t, x in lines if re.match(r"Running .+ on solution", x)]
+        verdict = {m.group(1): m.group(2) for _, x in lines if (m := re.match(r"(.+?) kernel (accepts|rejected) the solution", x))}
+        anon = []
+        for l in text("resmon.jsonl").splitlines():
+            if l.startswith("{"):
+                try:
+                    x = json.loads(l)
+                    anon.append((x["t"] - t0, (x["cg"]["mem"].get("anon") or 0) / 2**30))
+                except ValueError:
+                    pass
+        end = c["t1"] - t0
+        steps = [("export", 0.0, marks[0][0] if marks else end, None)]
+        for i, (t, x) in enumerate(marks):
+            name_ = re.sub(r"^Running (.+?) kernel on solution$", r"\1", x)
+            steps.append((name_, t, marks[i + 1][0] if i + 1 < len(marks) else end, verdict.get(name_)))
+        cmd = re.search(r"\+ lake check(.*)", log)
+        out.append({"run": name, "commit": commit, "rc": c.get("rc"), "wall": end, "interrupted": "t0" not in c,
+                    "cmd": ("lake check " + cmd.group(1).strip()).strip() if cmd else "lake check --paranoid",
+                    "axioms": next((x for _, x in lines if x.startswith("Uses axioms")), ""),
+                    "errors": [x for _, x in lines if x.startswith("error:") or "panicked" in x],
+                    "steps": [{"name": n, "wall": b - a, "verdict": v, "peak": max((m for t, m in anon if a <= t <= b + 2), default=None)}
+                              for n, a, b, v in steps], "log": log})
+    return out
+
+
 def related_runs():
     """Other runs fetched next to this one that the report quotes: the latest diagnosis of
     `leanchecker-paranoid`, and the latest `lake check` without `--paranoid`."""
@@ -905,6 +956,34 @@ def main():
         return (f'<div lang="ja">{ja}</div><div lang="en">{en or ja}</div>' if ja or en
                 else f'<p class="muted">{T("(未記入です)", "(nothing written yet)")}</p>')
 
+    def checks_section(checks):
+        out = ""
+        for k in checks:
+            rows = []
+            for st in k["steps"]:
+                if st["name"] == "export":
+                    label, res = T("依存の解決・ビルド確認・エクスポート", "Resolving dependencies, checking the build, exporting"), ""
+                else:
+                    label = esc(st["name"])
+                    res = (f'<span class="ok">✓ {T("合格", "accepted")}</span>' if st["verdict"] == "accepts"
+                           else f'<span class="bad">✗ {T("失敗", "failed")}</span>' if st["verdict"] == "rejected"
+                           else T("判定なし", "no verdict"))
+                rows.append([label, fmt_dur(st["wall"]), fmt_num(st["peak"]), res])
+            n_ok = sum(st["verdict"] == "accepts" for st in k["steps"])
+            n_all = sum(st["name"] != "export" for st in k["steps"])
+            state = (f'<span class="ok">✓ {T("終了コード 0", "exit code 0")}</span>' if k["rc"] == 0
+                     else T("中断", "cut short") if k["interrupted"]
+                     else f'<span class="bad">✗ {T("終了コード", "exit code")} {k["rc"]}</span>')
+            out += (f'<section><h2><span class="mono">{esc(k["cmd"])}</span> — {T("コミット", "commit")} <span class="mono">{esc(k["commit"][:8])}</span></h2>'
+                    f'<p>{T("ジョブ", "Job")} <span class="mono">{esc(k["run"])}</span>: {state}{T("、", ", ")}'
+                    f'{T(f"チェッカー {n_all} 個中 {n_ok} 個が合格、経過時間 ", f"{n_ok} of {n_all} checkers accepted, in ")}{fmt_dur(k["wall"])}{T("。", ".")}'
+                    f' <span class="mono">{esc(k["axioms"])}</span></p>'
+                    + "".join(f'<p class="bad mono">{esc(e)}</p>' for e in k["errors"][:6])
+                    + table([T("ステップ", "Step"), T("経過時間", "Elapsed"), T("プロセスメモリ最大 [GiB]", "Process memory, peak [GiB]"), T("判定", "Verdict")], rows)
+                    + log_block(f'<span class="mono">check.log</span> ' + T(f'(ジョブ {esc(k["run"])})', f'(job {esc(k["run"])})'), k["log"], limit=300)
+                    + "</section>")
+        return out
+
     def runs_section(rows, ident):
         if not rows:
             return ""
@@ -919,7 +998,8 @@ def main():
     for key, val in {
         "%RUN%": esc(os.path.basename(RUN)), "%BADGES%": build_badge + check_badge, "%TILES%": tiles_html,
         "%ANALYSIS_BUILD%": written("build"), "%ANALYSIS_CHECKERS%": written("checkers"), "%ANALYSIS_FIX%": written("fix"),
-        "%CHECKER_RUNS%": runs_section(base_runs, "checker-runs"), "%FIX_RUNS%": runs_section(fix_runs, "fix-runs"),
+        "%CHECKER_RUNS%": runs_section(base_runs, "checker-runs"),
+        "%FIX_RUNS%": checks_section(other_checks(main_commit)) + runs_section(fix_runs, "fix-runs"),
         "%PHASES%": phase_table, "%OVERVIEW%": overview, "%BUILD%": build_html, "%CHECK%": check_html, "%DEPS%": deps_html,
         "%ENV%": table([T("項目", "Item"), T("内容", "Value")], env_rows, num_from=9), "%LOGS%": logs,
         "%GPU%": T(f"GPU 使用率の最大値は {gpu_util:.0f}% でした (30 秒ごとに nvidia-smi で記録)。", f"The GPU was at most {gpu_util:.0f}% busy (recorded with nvidia-smi every 30 s).") if gpu_util is not None else "",

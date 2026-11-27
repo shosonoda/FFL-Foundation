@@ -5,7 +5,7 @@
 <li><strong><span class="mono">lake check --paranoid</span> は通りません。</strong> 追加の 5 チェッカーのうち合格は lean4lean だけです。残りはどれも、証明の誤りを見つけたのではなく、チェッカー自身が完走できていません。原因は 2 種類あります。
   <ul>
   <li><span class="mono">leanchecker-paranoid</span>: RIKYU のカーネル (ページサイズ 64 KiB) では起動直後に異常終了します。<strong>RIKYU 固有の非互換</strong>で、設定では回避できません。</li>
-  <li><span class="mono">nanoda</span>・<span class="mono">con-leche</span>・<span class="mono">con-ron</span>: Foundation の<strong>少数の定理 (確認できたのは 12 個) の検査が終わりません</strong>。<span class="mono">rfl</span> で証明された 1 行の定理 <span class="mono">consistent_eq</span> だけを取り出しても 3 つとも終わらず、同じものを Lean 本体のカーネルは約 2 分、lean4lean は 16 秒で通します。<strong>RIKYU の制約ではなく、チェッカーと宣言の組み合わせの問題</strong>です (詳細は<a href="#checkers">「チェッカーの調査」タブ</a>)。</li>
+  <li><span class="mono">nanoda</span>・<span class="mono">con-leche</span>・<span class="mono">con-ron</span>: Foundation の<strong>少数の定理 (確認できたのは 12 個) の検査が終わりません</strong>。<span class="mono">rfl</span> で証明された 1 行の定理 <span class="mono">consistent_eq</span> だけを取り出しても 3 つとも終わらず、同じものを Lean 本体のカーネルは約 2 分、lean4lean は 16 秒で通します。<strong>RIKYU の制約ではなく、チェッカーと宣言の組み合わせの問題</strong>です (詳細は<a href="#checkers">「チェッカーの調査」タブ</a>)。Foundation 側を 23 行変更すると con-leche と con-ron はライブラリ全体を受理するようになり、合格するチェッカーは 6 個中 4 個になりました (<a href="#fix">「Foundation 側の修正」タブ</a>)。</li>
   </ul></li>
 <li><strong>ビルドの律速はコア数ではなく import グラフの直列区間です。</strong> クリティカルパス (最長の import の連鎖) が 6 分 24 秒で、実測のビルド時間とほぼ一致します。実測でも 8 コア以上ではビルド時間が変わりません。</li>
 <li><strong>検査の律速は逐次実行と 1 スレッド性能です。</strong> チェッカーは 1 つずつ順に動き、lean4lean と Lean 本体のカーネルは 1 スレッド、nanoda は Lake の設定で 4 スレッド固定です。con-leche と con-ron は複数のワーカーを起動しますが、重い宣言が 12 個前後しかないため、使うのは 12 コア前後です。32 コアを使い切る段階はありません。</li>
@@ -17,7 +17,7 @@
 <li>モジュールごとのビルド時間 (Lake の計測) の合計は 15 分 10 秒ですが、import グラフ上の最長経路は 80 モジュール・6 分 24 秒あり、これより短くはできません。経路上には <span class="mono">Arithmetic.Bootstrapping.Syntax.Term.Basic</span> (66 秒)、<span class="mono">Term.Functions</span> (56 秒)、<span class="mono">HFS.Seq</span> (25 秒) などの重いモジュールが直列に並んでいます。</li>
 <li>コア数を変えた実測 (同じコミット、別ジョブ) でも、1 コア 22 分 28 秒 → 4 コア 8 分 23 秒 → 8 コア 6 分 48 秒 → 16 コア 6 分 25 秒 → 32 コア 6 分 31 秒 → 64 コア 6 分 21 秒 → 144 コア 6 分 50 秒で、8 コアを超えると誤差の範囲でしか変わりません。144 コア (ノード全体、4 GPU) は速くならず、費用だけが 4 倍になります。各コア数 1 回ずつの測定なので、数 % の差は誤差とみてください。</li>
 <li>4 コア以下で見積りより遅いのは、<span class="mono">lean</span> プロセスが 1 モジュールの中でも複数スレッドを使う (CPU 時間 ÷ モジュール時間の合計 = 平均 1.6 スレッド) ためで、見積りの「1 モジュール 1 コア」の仮定が少コアでは成り立たないからです。</li>
-<li>したがって、このリポジトリのビルドを RIKYU で速くする手段は割当を増やすことではなく、(1) 1 コアあたりの速度、(2) プロジェクト側で重いモジュールを分割して直列の連鎖を短くすること、の 2 つです。1 コアあたりの速度を他機種と比べる測定は今回行っていません。</li>
+<li>したがって、このリポジトリのビルドを RIKYU で速くする手段は割当を増やすことではなく、(1) 1 コアあたりの速度、(2) プロジェクト側で重いモジュールを分割して直列の連鎖を短くすること、の 2 つです。1 コアあたりの速度の参考として、同じコミットを手元の Apple M1 Ultra (20 コア) でビルドすると 6 分 35 秒で、RIKYU とほぼ同じでした。</li>
 <li>メモリはビルド中のプロセス合計で最大 14 GiB (1 モジュールで最大 12.7 GiB)、ページキャッシュを含めて 40 GiB で、400 GB の割当に対して余裕があります。</li>
 </ul>
 
@@ -50,14 +50,14 @@
 <ul>
 <li><strong>割当は 1 GPU で十分です。</strong> GPU は使わず (使用率 0%)、CPU も 32 コアの 12% しか使いませんが、RIKYU は GPU 単位でしか割り当てられないため、これが最小です。2 GPU 以上にしてもビルドは速くなりません。</li>
 <li><strong>メモリ上限に達したジョブは落ちずに這い続けます。</strong> チェッカーのようにメモリが際限なく増える処理は、時間上限まで課金されます。<span class="mono">rikyu/checkers.sbatch</span> は、プロセスメモリが上限に近づいた時点で打ち切る監視をつけています。</li>
-<li><strong>費用は小さいです。</strong> ビルドと <span class="mono">lake check</span> で 1 回あたり約 80 円 (約 16 分) です。今回の作業全体 (スモークテスト、診断、コア数を変えた実測、チェッカーの原因調査を含む 23 ジョブ) は 6.10 GPU 時間・1,830 円でした。うち約 190 円は、コア数を変えた実測ジョブで検査を止める指定が効いておらず、不要な検査が走った分です (気づいた時点で取り消しました)。</li>
+<li><strong>費用は小さいです。</strong> ビルドと <span class="mono">lake check</span> で 1 回あたり約 80 円 (約 16 分) です。今回の作業全体 (スモークテスト、診断、コア数を変えた実測、チェッカーの原因調査、Foundation 側の修正の検証を含む 27 ジョブ) は 7.03 GPU 時間・2,109 円でした。うち約 190 円は、コア数を変えた実測ジョブで検査を止める指定が効いておらず、不要な検査が走った分です (気づいた時点で取り消しました)。</li>
 <li><strong>64 KiB ページに注意が必要です。</strong> 4 KiB ページを前提にしたバイナリが動かないことがあり (今回の <span class="mono">leanchecker-paranoid</span>)、<span class="mono">/proc/&lt;pid&gt;/io</span> の <span class="mono">write_bytes</span> も小さなファイルではページ単位に切り上げられて数倍に見えます。</li>
 <li><strong><span class="mono">bubblewrap</span> は未導入</strong>ですが、非特権ユーザー名前空間が有効なので、Ubuntu のパッケージから取り出したバイナリで <span class="mono">lake check</span> のサンドボックスは動きます。</li>
 </ul>
 
 <h3>次に取れる手</h3>
 <ol>
-<li><strong>Foundation 側で 12 件を軽くする。</strong> <span class="mono">consistent_eq</span> を定義の展開に頼らない形にする、あるいは算術化で作られる巨大な定義をカーネルが展開しないよう封じる、といった変更で、nanoda・con-leche・con-ron が通るようになる可能性があります。効くかどうかは、<span class="mono">rikyu/checkers.sbatch</span> に <span class="mono">FFL_EXPORT_DECLS</span> で対象の宣言を渡せば、1 回数分・数十円で確かめられます。</li>
+<li><strong>Foundation 側で 12 件を軽くする。</strong> これは実施しました。結果は<a href="#fix">「Foundation 側の修正」タブ</a>にあります。</li>
 <li><strong>チェッカー側に報告する。</strong> 「Lean 本体のカーネルが 2 分で通す <span class="mono">rfl</span> を完走できない」という最小の再現 (<span class="mono">consistent_eq</span> だけのエクスポート、94 MB) があります。nanoda には 2<sup>31</sup> の上限に達する例として、con-leche / con-ron にはメモリが際限なく増える例として報告できます。</li>
 <li><strong><span class="mono">leanchecker-paranoid</span></strong> は 4 KiB ページの Linux 機が必要です。RIKYU に保存したエクスポート (<span class="mono">foundation-export-&lt;commit&gt;.ndjson.zst</span>、210 MB) に対して <span class="mono">lake check --paranoid --from-export</span> を実行できます。64 KiB ページのカーネルで動かない件は Lean 側への報告に値します (再現手順は <span class="mono">rikyu/diag_paranoid.sbatch</span>)。</li>
 </ol>

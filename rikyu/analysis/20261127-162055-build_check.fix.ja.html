@@ -1,1 +1,54 @@
-<p>作業中です。<span class="mono">consistent_eq</span> まわりの定義を、チェッカーが定義の展開なしに通せる形へ変更する案を検証しています。</p>
+<h3>結論</h3>
+<ul>
+<li><strong>Foundation の 5 ファイル・+23/−9 行の変更で、con-leche と con-ron がライブラリ全体 (249,306 宣言) を受理するようになりました。</strong> 定理の主張は 1 つも変えていません。修正前は、どちらも 800 GB のメモリを使い切っても終わりませんでした。</li>
+<li><strong>RIKYU 上の <span class="mono">lake check --paranoid</span> は、6 チェッカー中 4 個が合格するところまで来ました</strong> (修正前は lean4lean と Lean 本体のカーネルの 2 個)。残る不合格は 2 つです。
+  <ul>
+  <li><span class="mono">leanchecker-paranoid</span>: RIKYU の 64 KiB ページのカーネルで起動できない件で、Foundation 側では直せません (「ビルドレポート」タブ)。</li>
+  <li><span class="mono">nanoda</span>: これまで詰まっていた 12 件は通過するようになりましたが、そのあと別の宣言でスタックオーバーフローして異常終了します。原因は Foundation ではなく、Lean 本体の標準ライブラリ <span class="mono">Std.Time</span> にある証明で、Foundation 側では直せません (下の「残っていること」)。</li>
+  </ul></li>
+<li>検査全体の時間は 56 分 (未完了のまま打ち切り) から 23 分になり、プロセスメモリの最大は 399 GiB (上限) から 63 GiB になりました。1 GPU の割当で足ります。</li>
+</ul>
+
+<h3>変更内容</h3>
+<p>3 つのコミットに分けて <span class="mono">rikyu</span> ブランチに入れています (<span class="mono">710429a4</span>、<span class="mono">b0fa73f9</span>、<span class="mono">ea378d5c</span>)。上流に出す場合は、この 3 つだけを取り出せます。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ファイル</th><th>変更</th><th>ねらい</th></tr></thead>
+<tbody>
+<tr><td class="mono">FirstOrder/Incompleteness/Consistency.lean</td>
+<td><span class="mono">Theory.consistent</span> の定義を <span class="mono">.mkPi (∼provabilityPred T ⊥)</span> から <span class="mono">.mkPi T.standardProvability.con</span> に変更。<span class="mono">consistent_eq</span> を定義の直後に移して一般の言語に対して述べ、<span class="mono">consistent_val : T.consistent.val = ∼provabilityPred T ⊥</span> を追加。<span class="mono">consistent.defined</span> はこの補題で書き換える形に変更。</td>
+<td>無矛盾性の文と <span class="mono">con</span> の同一視を、定義 1 つの展開で済むようにする。元の形が必要な箇所は、明示的な等式で書き換える。</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/StandardProvability.lean</td>
+<td><span class="mono">standardProvability_con : T.standardProvability.con = ∼provabilityPred T ⊥</span> を追加。</td>
+<td><span class="mono">consistent_val</span> を 2 つの小さな等式の合成として証明するための部品。</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/FGH.lean</td>
+<td><span class="mono">fgh_theorem_con</span> の中の 1 行を、<span class="mono">simp [Theory.consistent]</span> から <span class="mono">simp [consistent_val]</span> に変更。</td>
+<td>同上。</td></tr>
+<tr><td class="mono">FirstOrder/Arithmetic/Bootstrapping/FixedPoint.lean</td>
+<td><span class="mono">parameterized_diagonal</span> の中の等式 <span class="mono">ht</span> を、<span class="mono">simp</span> ではなく補題 <span class="mono">substNumeralParams_app_quote</span> の直接適用で証明。</td>
+<td><span class="mono">simp</span> が <span class="mono">parameterizedFixedpoint</span> を展開して、大きな式のコードどうしの比較を残すのを避ける。</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/Jeroslow.lean</td>
+<td>健全性のインスタンスの最後の <span class="mono">simpa</span> を、一般の文 <span class="mono">σ</span> についての補題に切り出して適用。</td>
+<td>具体的な Jeroslow の文に対して <span class="mono">simp</span> を動かすと、その文が展開されて比較の対象になるのを避ける。</td></tr>
+</tbody></table></div>
+<p>ローカルで <span class="mono">lake build --wfail</span> (警告もエラー扱い) が通り、<span class="mono">lake exe forgive Foundation</span> (sorry と公理の監査) も <span class="mono">forgive: ok</span>、使用公理は <span class="mono">propext, Classical.choice, Quot.sound</span> のままです。</p>
+
+<h3>何が効いたのか</h3>
+<ul>
+<li><strong>部分ごとの等式はどれも安く、合成した 1 つの <span class="mono">rfl</span> だけが詰まります。</strong> 検証用の定理を 1 つずつエクスポートして con-ron にかけると、<span class="mono">mkPi</span> と <span class="mono">val</span> の展開だけの等式、<span class="mono">con</span> の展開だけの等式、否定の有無だけが違う等式は、どれも 6 秒で通りました。これらを 1 つの <span class="mono">rfl</span> にまとめた元の <span class="mono">consistent_eq</span> だけが、メモリを使い切るまで終わりません。両辺が別々の経路で正規化され、同じ巨大な式の 2 つの写しを端から比較することになるためと考えられます。</li>
+<li><strong>同じ内容でも、書き方で結果が変わります。</strong> <span class="mono">T.consistent.val = ∼provabilityPred T ⊥</span> は、単一の <span class="mono">rfl</span> でも、その場に書いた 2 つの <span class="mono">rfl</span> を <span class="mono">Eq.trans</span> でつないでも詰まり、名前のついた 2 つの補題 (<span class="mono">consistent_eq</span> と <span class="mono">standardProvability_con</span>) の合成にすると 6 秒で通りました。なぜその場の <span class="mono">rfl</span> では駄目なのかは調べていません。</li>
+<li><strong><span class="mono">simp</span> に定義を展開させて閉じる証明が、重い比較を生みます。</strong> 残りの修正はどれも、<span class="mono">simp</span> が大きな定義を展開する箇所を、小さな等式補題による明示的な書き換えか、一般の引数についての補題に置き換えたものです。</li>
+</ul>
+
+<h3>進め方</h3>
+<ul>
+<li><strong>ローカルで試行しました。</strong> 手元の計算機 (Apple M1 Ultra) で Foundation をビルドし (6 分 35 秒。RIKYU の 6 分 31 秒とほぼ同じです)、ツールチェーン同梱のチェッカーを直接動かしました。候補の証明を検証用のファイルに書き、その宣言と依存だけをエクスポートして con-ron にかけると、1 件あたり 6 秒ほどで「通る / 詰まる」が分かります。原因箇所の切り分けと書き換え案の探索は、この手順をサブエージェントに任せました。</li>
+<li><strong>途中で見落としが 1 回ありました。</strong> 最初の定義変更のあと、問題の 12 件だけを含むエクスポートで 3 つのチェッカーが通ることを確かめて先へ進みましたが、ライブラリ全体で確かめると、変更後の定義を元の形へ展開していた 2 つの証明 (<span class="mono">consistent.defined</span> と <span class="mono">fgh_theorem_con</span>) が新たに詰まっていました。これを直したのが 3 つ目のコミットです。以後は全体のエクスポートで確認しています。</li>
+<li><strong>最終確認は RIKYU で行いました。</strong> 下の表が、修正後のコミットに対する <span class="mono">lake check --paranoid</span> の結果です。途中のコミットに対する測定も、その下に載せています。</li>
+</ul>
+
+<h3>残っていること</h3>
+<ul>
+<li><strong>nanoda のスタックオーバーフロー。</strong> 原因は、Lean 本体の <span class="mono">Std.Time</span> にある <span class="mono">Std.Time.Nanosecond.Offset.toWeeks</span> の証明項です (<span class="mono">Std/Time/Date/Basic.lean:38</span>。有理数の等式 <span class="mono">(1 / 1000000000) * 604800000000000 = 86400 * 7</span> を <span class="mono">by decide +kernel</span> で示すもの)。Foundation のエクスポートには、import を通じてこの宣言が含まれます。<ul><li>エクスポートを前から切り詰める二分探索で特定し、この宣言だけのエクスポートで再現しました。nanoda は 1.6 秒でスタックオーバーフローします。スタックを大きくする環境変数 (<span class="mono">RUST_MIN_STACK</span>) を与えても、1 スレッドで実行しても変わりません。デバッガで見ると <span class="mono">whnf</span> の再帰が 10 万段を超えていました。</li><li>同じ形の <span class="mono">Week.Offset.ofNanoseconds</span> の証明も同様に落ち、<span class="mono">Week.Offset.ofMilliseconds</span> と <span class="mono">Millisecond.Offset.toWeeks</span> の証明は終わりません。</li><li>逆に、<span class="mono">Std.Time</span> のこの種の証明 348 個を公理に置き換えたエクスポートは、nanoda が 33 秒で受理しました (このとき、時間のかかる Foundation の定理 5 個も公理にしています。この 5 個は単独では 20〜53 秒で通ります)。</li></ul>つまり nanoda については、残る障害は Lean 本体のライブラリ側にあり、このツールチェーンに同梱の nanoda (0.4.17) は <span class="mono">Std.Time</span> を含むエクスポートを通せないと考えられます。報告先は Lean または nanoda です。これらの確認はローカル (macOS 版のバイナリ) で行いましたが、RIKYU でも同じメッセージで落ちています。</li>
+<li><strong><span class="mono">leanchecker-paranoid</span>。</strong> 4 KiB ページの Linux 機で、RIKYU に保存したエクスポートに対して実行する必要があります。</li>
+<li><strong>上流への反映。</strong> 変更は <span class="mono">rikyu</span> ブランチ上にあり、プルリクエストは作っていません。</li>
+</ul>

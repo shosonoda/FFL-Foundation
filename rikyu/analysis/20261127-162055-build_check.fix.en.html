@@ -1,1 +1,54 @@
-<p>In progress: we are testing changes to the definitions around <span class="mono">consistent_eq</span> that would let the checkers through without unfolding.</p>
+<h3>Conclusions</h3>
+<ul>
+<li><strong>With a change of +23/−9 lines in five files of Foundation, con-leche and con-ron accept the whole library (249,306 declarations).</strong> No statement of a theorem was changed. Before the change neither of them finished, even with 800 GB of memory.</li>
+<li><strong><span class="mono">lake check --paranoid</span> on RIKYU now has four of its six checkers accepting</strong> (before the change, two: lean4lean and Lean's own kernel). Two failures remain.
+  <ul>
+  <li><span class="mono">leanchecker-paranoid</span> cannot start under RIKYU's kernel with 64 KiB pages; nothing in Foundation can change that (see the tab "Build report").</li>
+  <li><span class="mono">nanoda</span> now gets past the twelve theorems it was stuck on, and then aborts on a stack overflow in another declaration. The cause is not in Foundation but in a proof of Lean's own standard library, <span class="mono">Std.Time</span>, and cannot be fixed from Foundation (see "What remains" below).</li>
+  </ul></li>
+<li>The check as a whole went from 56 minutes (cut short, unfinished) to 23 minutes, and its peak process memory from 399 GiB (the limit) to 63 GiB. A 1-GPU allocation is enough.</li>
+</ul>
+
+<h3>The changes</h3>
+<p>They are three commits on the <span class="mono">rikyu</span> branch (<span class="mono">710429a4</span>, <span class="mono">b0fa73f9</span>, <span class="mono">ea378d5c</span>), which can be taken on their own for upstream.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>File</th><th>Change</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td class="mono">FirstOrder/Incompleteness/Consistency.lean</td>
+<td><span class="mono">Theory.consistent</span> is defined as <span class="mono">.mkPi T.standardProvability.con</span> instead of <span class="mono">.mkPi (∼provabilityPred T ⊥)</span>. <span class="mono">consistent_eq</span> moves to right after the definition and is stated for a general language; <span class="mono">consistent_val : T.consistent.val = ∼provabilityPred T ⊥</span> is new; <span class="mono">consistent.defined</span> rewrites with it.</td>
+<td>Identifying the consistency sentence with <span class="mono">con</span> takes the unfolding of one definition. Where the old form is needed, an explicit equation rewrites to it.</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/StandardProvability.lean</td>
+<td><span class="mono">standardProvability_con : T.standardProvability.con = ∼provabilityPred T ⊥</span> is new.</td>
+<td>One of the two small equations that <span class="mono">consistent_val</span> is composed from.</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/FGH.lean</td>
+<td>One line of <span class="mono">fgh_theorem_con</span>: <span class="mono">simp [consistent_val]</span> instead of <span class="mono">simp [Theory.consistent]</span>.</td>
+<td>The same.</td></tr>
+<tr><td class="mono">FirstOrder/Arithmetic/Bootstrapping/FixedPoint.lean</td>
+<td>In <span class="mono">parameterized_diagonal</span>, the equation <span class="mono">ht</span> is the lemma <span class="mono">substNumeralParams_app_quote</span> applied directly, not a <span class="mono">simp</span>.</td>
+<td><span class="mono">simp</span> unfolded <span class="mono">parameterizedFixedpoint</span> and left a comparison between the codes of two large formulas.</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/Jeroslow.lean</td>
+<td>The last <span class="mono">simpa</span> of the soundness instance becomes a lemma about a general sentence <span class="mono">σ</span>, which the instance applies.</td>
+<td>Run on the concrete Jeroslow sentence, <span class="mono">simp</span> unfolds that sentence and makes it part of the comparison.</td></tr>
+</tbody></table></div>
+<p>Locally, <span class="mono">lake build --wfail</span> (warnings are errors) passes, and so does <span class="mono">lake exe forgive Foundation</span>, the audit for <span class="mono">sorry</span> and axioms: <span class="mono">forgive: ok</span>, with the axioms still <span class="mono">propext, Classical.choice, Quot.sound</span>.</p>
+
+<h3>What made the difference</h3>
+<ul>
+<li><strong>Each piece of the equation is cheap; only the single <span class="mono">rfl</span> that composes them is not.</strong> Exported one at a time and given to con-ron, the equation that only unfolds <span class="mono">mkPi</span> and <span class="mono">val</span>, the one that only unfolds <span class="mono">con</span>, and the ones that differ only by the negation are each checked in 6 seconds. The original <span class="mono">consistent_eq</span>, which is all of them in one <span class="mono">rfl</span>, runs until memory is gone. Presumably the two sides get normalized along different routes, and two copies of the same huge formula are then compared from end to end.</li>
+<li><strong>The same content, written differently, behaves differently.</strong> <span class="mono">T.consistent.val = ∼provabilityPred T ⊥</span> is not finished as a single <span class="mono">rfl</span>, nor as two <span class="mono">rfl</span>s written in place and joined by <span class="mono">Eq.trans</span>; composed from two named lemmas (<span class="mono">consistent_eq</span> and <span class="mono">standardProvability_con</span>) it is checked in 6 seconds. We did not find out why the in-place form fails.</li>
+<li><strong>Proofs in which <span class="mono">simp</span> unfolds a definition and then closes the goal produce the heavy comparisons.</strong> Every other change replaces such a step by an explicit rewrite with a small equation, or by a lemma stated for a general argument.</li>
+</ul>
+
+<h3>How it was done</h3>
+<ul>
+<li><strong>The trials ran locally.</strong> Foundation was built on a local machine (Apple M1 Ultra; 6 min 35 s, about the same as RIKYU's 6 min 31 s), and the checkers bundled with the toolchain were run directly. A candidate proof goes into a scratch file; exporting that declaration with what it depends on and giving it to con-ron tells in about 6 seconds whether it is checked or stuck. Locating the heavy step and searching for a replacement, by this procedure, was delegated to subagents.</li>
+<li><strong>One thing was missed along the way.</strong> After the first change to the definition we confirmed that the three checkers accept the export of the twelve theorems, and went on. On the whole library, two proofs that unfolded the new definition back to the old form (<span class="mono">consistent.defined</span> and <span class="mono">fgh_theorem_con</span>) had become stuck in turn. The third commit fixes them, and from then on every check was made on the whole export.</li>
+<li><strong>The final check ran on RIKYU.</strong> The table below is <span class="mono">lake check --paranoid</span> on the last commit; the runs on the commits in between follow it.</li>
+</ul>
+
+<h3>What remains</h3>
+<ul>
+<li><strong>nanoda's stack overflow.</strong> The cause is the proof term of <span class="mono">Std.Time.Nanosecond.Offset.toWeeks</span> in Lean's own <span class="mono">Std.Time</span> (<span class="mono">Std/Time/Date/Basic.lean:38</span>; it proves the equation of rationals <span class="mono">(1 / 1000000000) * 604800000000000 = 86400 * 7</span> by <span class="mono">decide +kernel</span>). Foundation's export contains this declaration through its imports.<ul><li>It was located by bisecting on prefixes of the export, and reproduced on the export of this declaration alone: nanoda overflows its stack after 1.6 seconds. The environment variable that enlarges the stack (<span class="mono">RUST_MIN_STACK</span>) makes no difference, nor does running on a single thread. Under a debugger the recursion in <span class="mono">whnf</span> is more than 100,000 frames deep.</li><li>The proof of <span class="mono">Week.Offset.ofNanoseconds</span>, of the same shape, fails the same way, and those of <span class="mono">Week.Offset.ofMilliseconds</span> and <span class="mono">Millisecond.Offset.toWeeks</span> do not finish.</li><li>Conversely, with the 348 proofs of this kind in <span class="mono">Std.Time</span> replaced by axioms, nanoda accepts the export in 33 seconds (five slow theorems of Foundation were made axioms in that run too; each of them is accepted on its own in 20 to 53 seconds).</li></ul>So for nanoda what remains is in Lean's own library: the nanoda bundled with this toolchain (0.4.17) presumably cannot get through any export that contains <span class="mono">Std.Time</span>. It is something to report to Lean or to nanoda. These checks were made locally, with the macOS build of the binary; on RIKYU it fails with the same message.</li>
+<li><strong><span class="mono">leanchecker-paranoid</span></strong> has to be run on a Linux machine with 4 KiB pages, on the export saved on RIKYU.</li>
+<li><strong>Upstream.</strong> The changes are on the <span class="mono">rikyu</span> branch; no pull request has been opened.</li>
+</ul>

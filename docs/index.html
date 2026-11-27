@@ -133,7 +133,7 @@ a { color: var(--s1); }
 <li><strong><span class="mono">lake check --paranoid</span> は通りません。</strong> 追加の 5 チェッカーのうち合格は lean4lean だけです。残りはどれも、証明の誤りを見つけたのではなく、チェッカー自身が完走できていません。原因は 2 種類あります。
   <ul>
   <li><span class="mono">leanchecker-paranoid</span>: RIKYU のカーネル (ページサイズ 64 KiB) では起動直後に異常終了します。<strong>RIKYU 固有の非互換</strong>で、設定では回避できません。</li>
-  <li><span class="mono">nanoda</span>・<span class="mono">con-leche</span>・<span class="mono">con-ron</span>: Foundation の<strong>少数の定理 (確認できたのは 12 個) の検査が終わりません</strong>。<span class="mono">rfl</span> で証明された 1 行の定理 <span class="mono">consistent_eq</span> だけを取り出しても 3 つとも終わらず、同じものを Lean 本体のカーネルは約 2 分、lean4lean は 16 秒で通します。<strong>RIKYU の制約ではなく、チェッカーと宣言の組み合わせの問題</strong>です (詳細は<a href="#checkers">「チェッカーの調査」タブ</a>)。</li>
+  <li><span class="mono">nanoda</span>・<span class="mono">con-leche</span>・<span class="mono">con-ron</span>: Foundation の<strong>少数の定理 (確認できたのは 12 個) の検査が終わりません</strong>。<span class="mono">rfl</span> で証明された 1 行の定理 <span class="mono">consistent_eq</span> だけを取り出しても 3 つとも終わらず、同じものを Lean 本体のカーネルは約 2 分、lean4lean は 16 秒で通します。<strong>RIKYU の制約ではなく、チェッカーと宣言の組み合わせの問題</strong>です (詳細は<a href="#checkers">「チェッカーの調査」タブ</a>)。Foundation 側を 23 行変更すると con-leche と con-ron はライブラリ全体を受理するようになり、合格するチェッカーは 6 個中 4 個になりました (<a href="#fix">「Foundation 側の修正」タブ</a>)。</li>
   </ul></li>
 <li><strong>ビルドの律速はコア数ではなく import グラフの直列区間です。</strong> クリティカルパス (最長の import の連鎖) が 6 分 24 秒で、実測のビルド時間とほぼ一致します。実測でも 8 コア以上ではビルド時間が変わりません。</li>
 <li><strong>検査の律速は逐次実行と 1 スレッド性能です。</strong> チェッカーは 1 つずつ順に動き、lean4lean と Lean 本体のカーネルは 1 スレッド、nanoda は Lake の設定で 4 スレッド固定です。con-leche と con-ron は複数のワーカーを起動しますが、重い宣言が 12 個前後しかないため、使うのは 12 コア前後です。32 コアを使い切る段階はありません。</li>
@@ -145,7 +145,7 @@ a { color: var(--s1); }
 <li>モジュールごとのビルド時間 (Lake の計測) の合計は 15 分 10 秒ですが、import グラフ上の最長経路は 80 モジュール・6 分 24 秒あり、これより短くはできません。経路上には <span class="mono">Arithmetic.Bootstrapping.Syntax.Term.Basic</span> (66 秒)、<span class="mono">Term.Functions</span> (56 秒)、<span class="mono">HFS.Seq</span> (25 秒) などの重いモジュールが直列に並んでいます。</li>
 <li>コア数を変えた実測 (同じコミット、別ジョブ) でも、1 コア 22 分 28 秒 → 4 コア 8 分 23 秒 → 8 コア 6 分 48 秒 → 16 コア 6 分 25 秒 → 32 コア 6 分 31 秒 → 64 コア 6 分 21 秒 → 144 コア 6 分 50 秒で、8 コアを超えると誤差の範囲でしか変わりません。144 コア (ノード全体、4 GPU) は速くならず、費用だけが 4 倍になります。各コア数 1 回ずつの測定なので、数 % の差は誤差とみてください。</li>
 <li>4 コア以下で見積りより遅いのは、<span class="mono">lean</span> プロセスが 1 モジュールの中でも複数スレッドを使う (CPU 時間 ÷ モジュール時間の合計 = 平均 1.6 スレッド) ためで、見積りの「1 モジュール 1 コア」の仮定が少コアでは成り立たないからです。</li>
-<li>したがって、このリポジトリのビルドを RIKYU で速くする手段は割当を増やすことではなく、(1) 1 コアあたりの速度、(2) プロジェクト側で重いモジュールを分割して直列の連鎖を短くすること、の 2 つです。1 コアあたりの速度を他機種と比べる測定は今回行っていません。</li>
+<li>したがって、このリポジトリのビルドを RIKYU で速くする手段は割当を増やすことではなく、(1) 1 コアあたりの速度、(2) プロジェクト側で重いモジュールを分割して直列の連鎖を短くすること、の 2 つです。1 コアあたりの速度の参考として、同じコミットを手元の Apple M1 Ultra (20 コア) でビルドすると 6 分 35 秒で、RIKYU とほぼ同じでした。</li>
 <li>メモリはビルド中のプロセス合計で最大 14 GiB (1 モジュールで最大 12.7 GiB)、ページキャッシュを含めて 40 GiB で、400 GB の割当に対して余裕があります。</li>
 </ul>
 
@@ -178,14 +178,14 @@ a { color: var(--s1); }
 <ul>
 <li><strong>割当は 1 GPU で十分です。</strong> GPU は使わず (使用率 0%)、CPU も 32 コアの 12% しか使いませんが、RIKYU は GPU 単位でしか割り当てられないため、これが最小です。2 GPU 以上にしてもビルドは速くなりません。</li>
 <li><strong>メモリ上限に達したジョブは落ちずに這い続けます。</strong> チェッカーのようにメモリが際限なく増える処理は、時間上限まで課金されます。<span class="mono">rikyu/checkers.sbatch</span> は、プロセスメモリが上限に近づいた時点で打ち切る監視をつけています。</li>
-<li><strong>費用は小さいです。</strong> ビルドと <span class="mono">lake check</span> で 1 回あたり約 80 円 (約 16 分) です。今回の作業全体 (スモークテスト、診断、コア数を変えた実測、チェッカーの原因調査を含む 23 ジョブ) は 6.10 GPU 時間・1,830 円でした。うち約 190 円は、コア数を変えた実測ジョブで検査を止める指定が効いておらず、不要な検査が走った分です (気づいた時点で取り消しました)。</li>
+<li><strong>費用は小さいです。</strong> ビルドと <span class="mono">lake check</span> で 1 回あたり約 80 円 (約 16 分) です。今回の作業全体 (スモークテスト、診断、コア数を変えた実測、チェッカーの原因調査、Foundation 側の修正の検証を含む 27 ジョブ) は 7.03 GPU 時間・2,109 円でした。うち約 190 円は、コア数を変えた実測ジョブで検査を止める指定が効いておらず、不要な検査が走った分です (気づいた時点で取り消しました)。</li>
 <li><strong>64 KiB ページに注意が必要です。</strong> 4 KiB ページを前提にしたバイナリが動かないことがあり (今回の <span class="mono">leanchecker-paranoid</span>)、<span class="mono">/proc/&lt;pid&gt;/io</span> の <span class="mono">write_bytes</span> も小さなファイルではページ単位に切り上げられて数倍に見えます。</li>
 <li><strong><span class="mono">bubblewrap</span> は未導入</strong>ですが、非特権ユーザー名前空間が有効なので、Ubuntu のパッケージから取り出したバイナリで <span class="mono">lake check</span> のサンドボックスは動きます。</li>
 </ul>
 
 <h3>次に取れる手</h3>
 <ol>
-<li><strong>Foundation 側で 12 件を軽くする。</strong> <span class="mono">consistent_eq</span> を定義の展開に頼らない形にする、あるいは算術化で作られる巨大な定義をカーネルが展開しないよう封じる、といった変更で、nanoda・con-leche・con-ron が通るようになる可能性があります。効くかどうかは、<span class="mono">rikyu/checkers.sbatch</span> に <span class="mono">FFL_EXPORT_DECLS</span> で対象の宣言を渡せば、1 回数分・数十円で確かめられます。</li>
+<li><strong>Foundation 側で 12 件を軽くする。</strong> これは実施しました。結果は<a href="#fix">「Foundation 側の修正」タブ</a>にあります。</li>
 <li><strong>チェッカー側に報告する。</strong> 「Lean 本体のカーネルが 2 分で通す <span class="mono">rfl</span> を完走できない」という最小の再現 (<span class="mono">consistent_eq</span> だけのエクスポート、94 MB) があります。nanoda には 2<sup>31</sup> の上限に達する例として、con-leche / con-ron にはメモリが際限なく増える例として報告できます。</li>
 <li><strong><span class="mono">leanchecker-paranoid</span></strong> は 4 KiB ページの Linux 機が必要です。RIKYU に保存したエクスポート (<span class="mono">foundation-export-&lt;commit&gt;.ndjson.zst</span>、210 MB) に対して <span class="mono">lake check --paranoid --from-export</span> を実行できます。64 KiB ページのカーネルで動かない件は Lean 側への報告に値します (再現手順は <span class="mono">rikyu/diag_paranoid.sbatch</span>)。</li>
 </ol>
@@ -196,7 +196,7 @@ a { color: var(--s1); }
 <li><strong><span class="mono">lake check --paranoid</span> does not pass.</strong> Of the five additional checkers only lean4lean accepts. None of the others found a wrong proof: they do not get to the end. There are two separate causes.
   <ul>
   <li><span class="mono">leanchecker-paranoid</span> aborts on start under RIKYU's kernel, whose pages are 64 KiB. This is <strong>an incompatibility specific to RIKYU</strong>, and no setting avoids it.</li>
-  <li><span class="mono">nanoda</span>, <span class="mono">con-leche</span> and <span class="mono">con-ron</span> <strong>never finish checking a few theorems of Foundation</strong> (twelve that we identified). The one-line theorem <span class="mono">consistent_eq</span>, proved by <span class="mono">rfl</span>, is enough: taken alone, none of the three finishes it, while Lean's own kernel accepts the same export in about two minutes and lean4lean in 16 seconds. <strong>This is a matter of checker and declaration, not of RIKYU</strong> (see <a href="#checkers">the tab "The checkers"</a>).</li>
+  <li><span class="mono">nanoda</span>, <span class="mono">con-leche</span> and <span class="mono">con-ron</span> <strong>never finish checking a few theorems of Foundation</strong> (twelve that we identified). The one-line theorem <span class="mono">consistent_eq</span>, proved by <span class="mono">rfl</span>, is enough: taken alone, none of the three finishes it, while Lean's own kernel accepts the same export in about two minutes and lean4lean in 16 seconds. <strong>This is a matter of checker and declaration, not of RIKYU</strong> (see <a href="#checkers">the tab "The checkers"</a>). After a change of 23 lines in Foundation, con-leche and con-ron accept the whole library, and four of the six checkers accept (see <a href="#fix">the tab "The fix in Foundation"</a>).</li>
   </ul></li>
 <li><strong>What limits the build is the serial part of the import graph, not the number of cores.</strong> The critical path, the longest chain of imports, takes 6 min 24 s, almost exactly the measured build time. Measured builds agree: beyond 8 cores the build time does not change.</li>
 <li><strong>What limits the check is that it is sequential and single-threaded.</strong> The checkers run one after another. lean4lean and Lean's kernel use one thread, and Lake fixes nanoda at four. con-leche and con-ron start several workers, but with only about twelve heavy declarations they use about twelve cores. At no point are the 32 cores busy.</li>
@@ -208,7 +208,7 @@ a { color: var(--s1); }
 <li>The build times Lake reports for the modules add up to 15 min 10 s, but the longest path in the import graph has 80 modules and takes 6 min 24 s, and the build cannot be shorter than that. Heavy modules sit in series on it: <span class="mono">Arithmetic.Bootstrapping.Syntax.Term.Basic</span> (66 s), <span class="mono">Term.Functions</span> (56 s), <span class="mono">HFS.Seq</span> (25 s).</li>
 <li>Builds of the same commit in other jobs, with the number of cores varied, give 22 min 28 s on 1 core, 8 min 23 s on 4, 6 min 48 s on 8, 6 min 25 s on 16, 6 min 31 s on 32, 6 min 21 s on 64 and 6 min 50 s on 144: beyond 8 cores the differences are within the noise. 144 cores (a whole node, 4 GPUs) are no faster and cost four times as much. Each point was measured once, so differences of a few percent mean nothing.</li>
 <li>Below 4 cores the build is slower than the estimate because a <span class="mono">lean</span> process uses several threads within one module (CPU time over the sum of module times is 1.6 threads on average), so the estimate's assumption of one core per module fails when cores are few.</li>
-<li>Hence the build of this repository gets faster on RIKYU not with a larger allocation but with (1) faster single cores, or (2) changes in the project that split the heavy modules and shorten the serial chain. We did not compare single-core speed with other machines.</li>
+<li>Hence the build of this repository gets faster on RIKYU not with a larger allocation but with (1) faster single cores, or (2) changes in the project that split the heavy modules and shorten the serial chain. As one point of comparison for single-core speed: the same commit builds in 6 min 35 s on a local Apple M1 Ultra (20 cores), about the same as on RIKYU.</li>
 <li>Memory during the build peaks at 14 GiB over all processes (12.7 GiB for one module) and 40 GiB with the page cache, far below the 400 GB allocated.</li>
 </ul>
 
@@ -241,14 +241,14 @@ a { color: var(--s1); }
 <ul>
 <li><strong>One GPU is enough.</strong> The work uses no GPU (0% busy) and 12% of the 32 cores, but RIKYU allocates by the GPU, so this is the minimum. Two or more GPUs do not make the build faster.</li>
 <li><strong>A job that reaches its memory limit crawls instead of dying.</strong> Work whose memory can grow without bound, as these checkers' does, is billed until the time limit. <span class="mono">rikyu/checkers.sbatch</span> watches the process memory and stops a run that comes close to the limit.</li>
-<li><strong>The cost is small.</strong> A build plus <span class="mono">lake check</span> costs about 80 yen (about 16 minutes). All the work reported here (smoke tests, diagnosis, the builds with varied cores, and the investigation of the checkers: 23 jobs) came to 6.10 GPU-hours and 1,830 yen. About 190 yen of that were checks that should not have run: in the jobs with varied cores, the setting that skips the check had not taken effect (they were cancelled when noticed).</li>
+<li><strong>The cost is small.</strong> A build plus <span class="mono">lake check</span> costs about 80 yen (about 16 minutes). All the work reported here (smoke tests, diagnosis, the builds with varied cores, the investigation of the checkers, and the verification of the fix in Foundation: 27 jobs) came to 7.03 GPU-hours and 2,109 yen. About 190 yen of that were checks that should not have run: in the jobs with varied cores, the setting that skips the check had not taken effect (they were cancelled when noticed).</li>
 <li><strong>Mind the 64 KiB pages.</strong> Binaries that assume 4 KiB pages may not run (here, <span class="mono">leanchecker-paranoid</span>), and <span class="mono">write_bytes</span> in <span class="mono">/proc/&lt;pid&gt;/io</span> is rounded up to whole pages, several times too high for small files.</li>
 <li><strong><span class="mono">bubblewrap</span> is not installed</strong>, but unprivileged user namespaces are enabled, so the binary taken from Ubuntu's package runs the sandbox of <span class="mono">lake check</span>.</li>
 </ul>
 
 <h3>What can be done next</h3>
 <ol>
-<li><strong>Make the twelve lighter in Foundation.</strong> Stating <span class="mono">consistent_eq</span> so that it does not rest on unfolding, or sealing the large arithmetized definitions so that a kernel does not unfold them, may let nanoda, con-leche and con-ron through. Whether a change works can be tested in a few minutes and for a few dozen yen: pass the declarations to <span class="mono">rikyu/checkers.sbatch</span> in <span class="mono">FFL_EXPORT_DECLS</span>.</li>
+<li><strong>Make the twelve lighter in Foundation.</strong> This has been done; see <a href="#fix">the tab "The fix in Foundation"</a>.</li>
 <li><strong>Report it to the checkers.</strong> There is a minimal reproduction, the export of <span class="mono">consistent_eq</span> alone (94 MB): a <span class="mono">rfl</span> that Lean's kernel accepts in two minutes and that they do not finish. For nanoda it is a case that reaches the 2<sup>31</sup> limit; for con-leche and con-ron, one whose memory grows without bound.</li>
 <li><strong><span class="mono">leanchecker-paranoid</span></strong> needs a Linux machine with 4 KiB pages. <span class="mono">lake check --paranoid --from-export</span> can be run there on the export saved on RIKYU (<span class="mono">foundation-export-&lt;commit&gt;.ndjson.zst</span>, 210 MB). That it does not run on a kernel with 64 KiB pages is worth reporting to Lean (<span class="mono">rikyu/diag_paranoid.sbatch</span> reproduces it).</li>
 </ol>
@@ -1326,10 +1326,11 @@ Downloaded: 9117 file(s) [attempted 9117/9117 = 100%, 690 KB/s]
   <li>con-ron と con-leche: 13,334 件の検査のうち 13,333 件を 2 分以内に終え、最後の 1 件、つまり <span class="mono">consistent_eq</span> が 200 秒たっても終わりません (その時点で 28〜44 GiB)。con-ron は <span class="mono">--trusted</span> でも同じです (60 GiB)。</li>
   </ul></li>
 <li><strong>12 件まとめると、張り付くスレッドが 10 本前後になります。</strong> 12 件とその依存だけのエクスポート (121 MB) では、Lean 本体のカーネルは 2 分 06 秒、lean4lean は 20 秒で合格します。nanoda (16 スレッド) は開始直後から 12 コア、100 秒以降も 10 コアを使い続け、165 秒で 150 GiB に達しました。con-ron は 12 件すべてを検査中のまま 102 秒で 150 GiB に達し、con-leche も 88 秒で同じ量に達しました。</li>
-<li><strong>nanoda の <span class="mono">exceeds 31-bit capacity</span> は、この状態が上限に届いたものです。</strong> nanoda 0.4.17 のソース (<span class="mono">src/util.rs:42-55</span>) では、項を指す索引が 32 ビットで、その最上位ビットを別の用途に使うため、1 つの宣言の検査中に新しく作れる項は 2<sup>31</sup> 個までです。項の表は宣言ごとに作り直され (<span class="mono">check_declar</span> → <span class="mono">with_tc_and_declar</span>)、宣言をまたいで溜まるものはありません。したがって本番ジョブでの 4 回の panic は、2<sup>31</sup> 個を超える項を生んだ宣言が 4 つあったことを意味します。1 項あたり約 50 バイトとすると 1 スレッドで約 100 GiB になり、実測の 400 GiB と合います。Lake はスレッド数を 4 に固定しているので、4 スレッドが重い宣言に 1 つずつ捕まった時点で残りの検査も止まります。この上限はメモリを増やしても変わりません。スレッド数を 32 にしてみると (Lake 経由では変更できません)、19 秒後に別のワーカーがスタックオーバーフローで異常終了しました。重い宣言に捕まる前に、再帰の深い別の宣言に当たったものと考えられ、スレッドを増やしても完走しません。</li>
+<li><strong>nanoda の <span class="mono">exceeds 31-bit capacity</span> は、この状態が上限に届いたものです。</strong> nanoda 0.4.17 のソース (<span class="mono">src/util.rs:42-55</span>) では、項を指す索引が 32 ビットで、その最上位ビットを別の用途に使うため、1 つの宣言の検査中に新しく作れる項は 2<sup>31</sup> 個までです。項の表は宣言ごとに作り直され (<span class="mono">check_declar</span> → <span class="mono">with_tc_and_declar</span>)、宣言をまたいで溜まるものはありません。したがって本番ジョブでの 4 回の panic は、2<sup>31</sup> 個を超える項を生んだ宣言が 4 つあったことを意味します。1 項あたり約 50 バイトとすると 1 スレッドで約 100 GiB になり、実測の 400 GiB と合います。Lake はスレッド数を 4 に固定しているので、4 スレッドが重い宣言に 1 つずつ捕まった時点で残りの検査も止まります。この上限はメモリを増やしても変わりません。スレッド数を 32 にしてみると (Lake 経由では変更できません)、19 秒後に別のワーカーがスタックオーバーフローで異常終了しました。その後の調査で、これは Lean 本体の <span class="mono">Std.Time</span> にある別の証明で起きることが分かりました (<a href="#fix">「Foundation 側の修正」タブ</a>)。スレッドを増やしても完走しません。</li>
 <li><strong>con-leche と con-ron には上限がなく、メモリが尽きるまで増えます。</strong> 800 GB の割当でも 18 分で 760 GiB に達して終わらず、完走に必要な量は分かっていません。ワーカー数を減らしても (<span class="mono">--jobs=4</span>: 420 秒で 147 GiB)、証明書の検査を省いても (<span class="mono">--trusted</span>: 330 秒で 333 GiB) 同じです。</li>
 <li><strong>なぜこれらの定理だけなのか (推定)。</strong> どの定理も、算術化した証明可能性述語から作られる巨大な文どうしが定義上等しいことをカーネルに確かめさせます。Lean 本体のカーネルと lean4lean は必要な分だけ定義を展開して比較を終えますが、nanoda・con-leche・con-ron はこれらの宣言でずっと多く展開し、項の表が際限なく大きくなっていると考えられます。どの簡約の段階で差が出るのかまでは特定していません。また、<span class="mono">consistent_eq</span> 以外の 11 件が同じ等式に依存しているかどうかも、個別には確かめていません。</li>
 </ul>
+<p>この見立てに沿って Foundation 側を変更すると、con-leche と con-ron はライブラリ全体を受理するようになりました (<a href="#fix">「Foundation 側の修正」タブ</a>)。</p>
 <p>以上から、これは RIKYU の性能や割当の問題ではなく、どの計算機でも起きると考えられます。RIKYU の制約が決めているのは壊れ方だけです (nanoda は 1 スレッド約 100 GiB で自身の上限に達し、con-leche と con-ron は割当メモリを使い切ります)。</p>
 </div><div lang="en"><p>We ran the three checkers one at a time on the saved export, with their progress output on and with caps on time and memory, and read nanoda's source. The runs are listed in <a href="#checker-runs">the table below</a>.</p>
 <ul>
@@ -1358,10 +1359,11 @@ Downloaded: 9117 file(s) [attempted 9117/9117 = 100%, 690 KB/s]
   <li>con-ron and con-leche finish 13,333 of the 13,334 checks within two minutes; the last one, which is <span class="mono">consistent_eq</span>, is still running at 200 s, with 28 to 44 GiB by then. con-ron with <span class="mono">--trusted</span> does the same (60 GiB).</li>
   </ul></li>
 <li><strong>With all twelve, about ten threads get stuck.</strong> On the export of the twelve and what they depend on (121 MB), Lean's kernel accepts in 2 min 06 s and lean4lean in 20 s. nanoda (16 threads) uses 12 cores from the start and still 10 after 100 s, and reaches 150 GiB at 165 s. con-ron reaches 150 GiB at 102 s with all twelve still being checked, and con-leche reaches the same at 88 s.</li>
-<li><strong>nanoda's <span class="mono">exceeds 31-bit capacity</span> is this state reaching a hard limit.</strong> In the source of nanoda 0.4.17 (<span class="mono">src/util.rs:42-55</span>) a term is addressed by a 32-bit index whose top bit has another use, so the check of one declaration can create at most 2<sup>31</sup> new terms. The table of terms is built afresh for every declaration (<span class="mono">check_declar</span> → <span class="mono">with_tc_and_declar</span>), and nothing accumulates from one declaration to the next. The four panics of the main job therefore mean four declarations that each produced more than 2<sup>31</sup> terms. At about 50 bytes a term that is about 100 GiB per thread, which matches the 400 GiB we measured. Lake fixes the number of threads at four, so once each of the four is caught on a heavy declaration the remaining checks stop too. More memory does not move this limit. With 32 threads instead (which cannot be set through Lake), another worker overflowed its stack after 19 seconds and the run aborted: presumably it met a different, deeply recursive declaration before the workers were all caught on the heavy ones. More threads do not let it finish either.</li>
+<li><strong>nanoda's <span class="mono">exceeds 31-bit capacity</span> is this state reaching a hard limit.</strong> In the source of nanoda 0.4.17 (<span class="mono">src/util.rs:42-55</span>) a term is addressed by a 32-bit index whose top bit has another use, so the check of one declaration can create at most 2<sup>31</sup> new terms. The table of terms is built afresh for every declaration (<span class="mono">check_declar</span> → <span class="mono">with_tc_and_declar</span>), and nothing accumulates from one declaration to the next. The four panics of the main job therefore mean four declarations that each produced more than 2<sup>31</sup> terms. At about 50 bytes a term that is about 100 GiB per thread, which matches the 400 GiB we measured. Lake fixes the number of threads at four, so once each of the four is caught on a heavy declaration the remaining checks stop too. More memory does not move this limit. With 32 threads instead (which cannot be set through Lake), another worker overflowed its stack after 19 seconds and the run aborted: later we found that this happens on a different proof, in Lean's own <span class="mono">Std.Time</span> (see <a href="#fix">the tab "The fix in Foundation"</a>). More threads do not let it finish either.</li>
 <li><strong>con-leche and con-ron have no such limit and grow until memory runs out.</strong> On an 800 GB allocation they reach 760 GiB after 18 minutes without finishing, and how much they would need is unknown. Fewer workers do not help (<span class="mono">--jobs=4</span>: 147 GiB at 420 s), nor does leaving out the certificate checks (<span class="mono">--trusted</span>: 333 GiB at 330 s).</li>
 <li><strong>Why these theorems (an inference).</strong> Each of them makes the kernel establish that two very large sentences, built from the arithmetized provability predicate, are equal by definition. Lean's kernel and lean4lean unfold only as much as the comparison needs; nanoda, con-leche and con-ron apparently unfold far more on these declarations, and their term tables grow without bound. We did not determine at which reduction step they diverge, and we did not check one by one whether the other eleven depend on the same equation as <span class="mono">consistent_eq</span>.</li>
 </ul>
+<p>Changing Foundation along these lines makes con-leche and con-ron accept the whole library (see <a href="#fix">the tab "The fix in Foundation"</a>).</p>
 <p>So this is not a question of RIKYU's speed or allocations, and we expect it on any machine. RIKYU's limits only decide how the failure looks: nanoda reaches its own cap at about 100 GiB per thread, and con-leche and con-ron use up whatever memory the job has.</p>
 </div></section>
 <section id="checker-runs"><h2><span lang="ja">測定の一覧</span><span lang="en">The runs</span></h2><p class="muted"><span lang="ja">保存したエクスポート、またはその一部に対して、チェッカーを 1 つずつ Lake と同じ形のサンドボックス内で直接実行したもの (<span class="mono">rikyu/checkers.sbatch</span>)。時間またはプロセスメモリが上限に達したら打ち切ります。con-leche と con-ron は、全レコードを 1 スレッドで読み込む install 段階のあと、記録した検査を複数ワーカーで実行する check 段階に入ります。「install 完了」はその時刻とその時のメモリ、「済んだ検査」は終了時点の数です。</span><span lang="en">Each checker run directly, one at a time, on the saved export or on a part of it, inside a sandbox of the shape Lake uses (<span class="mono">rikyu/checkers.sbatch</span>). A run is stopped when it reaches a cap on time or on process memory. con-leche and con-ron first install every record on one thread, then run the recorded checks on several workers. "Install done" gives the time and the memory at that moment; "checks done" is the count when the run ended.</span></p><div class="table-wrap"><table><thead><tr><th class=""><span lang="ja">チェッカーと引数</span><span lang="en">Checker and arguments</span></th><th class="num"><span lang="ja">経過時間</span><span lang="en">Elapsed</span></th><th class="num"><span lang="ja">平均<br>コア数</span><span lang="en">Cores on<br>average</span></th><th class="num"><span lang="ja">スレッド数<br>(最大)</span><span lang="en">Threads<br>(peak)</span></th><th class="num"><span lang="ja">install 完了<br>(時刻 / メモリ)</span><span lang="en">Install done<br>(time / memory)</span></th><th class="num"><span lang="ja">済んだ検査<br>(終了時)</span><span lang="en">Checks done<br>(at the end)</span></th><th class="num"><span lang="ja">プロセスメモリ<br>最大 [GiB]</span><span lang="en">Process memory,<br>peak [GiB]</span></th><th class="num"><span lang="ja">結果</span><span lang="en">Result</span></th></tr></thead><tbody><tr class="group"><td colspan="8"><span lang="ja">ジョブ</span><span lang="en">Job</span> <span class="mono">20261127-172730-checkers</span> — <span lang="ja">コミット</span><span lang="en">commit</span> <span class="mono">d2404cef</span> — 64 <span lang="ja">コア</span><span lang="en">cores</span>, 800 GB — <span lang="ja">エクスポート全体</span><span lang="en">the whole export</span></td></tr><tr><td class="">con-leche <span class="mono muted"></span></td><td class="num"><span lang="ja">18 分 17 秒</span><span lang="en">18 min 17 s</span></td><td class="num">11.7</td><td class="num">148</td><td class="num">–</td><td class="num">–</td><td class="num">758.8</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 760 GiB で打ち切り</span><span lang="en">stopped at 760 GiB of memory</span></span></td></tr><tr><td class="">con-ron <span class="mono muted"></span></td><td class="num"><span lang="ja">18 分 10 秒</span><span lang="en">18 min 10 s</span></td><td class="num">11.9</td><td class="num">18</td><td class="num">–</td><td class="num">–</td><td class="num">759.8</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 760 GiB で打ち切り</span><span lang="en">stopped at 760 GiB of memory</span></span></td></tr><tr class="group"><td colspan="8"><span lang="ja">ジョブ</span><span lang="en">Job</span> <span class="mono">20261127-182657-checkers</span> — <span lang="ja">コミット</span><span lang="en">commit</span> <span class="mono">d2404cef</span> — 32 <span lang="ja">コア</span><span lang="en">cores</span>, 400 GB — <span lang="ja">エクスポート全体</span><span lang="en">the whole export</span></td></tr><tr><td class="">con-ron <span class="mono muted">--progress=2000</span></td><td class="num"><span lang="ja">6 分 38 秒</span><span lang="en">6 min 38 s</span></td><td class="num">11.0</td><td class="num">18</td><td class="num">98 s / 4.5 GiB</td><td class="num">246,000 / 247,701</td><td class="num">331.0</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 330 GiB で打ち切り</span><span lang="en">stopped at 330 GiB of memory</span></span></td></tr><tr><td class="">con-ron <span class="mono muted">--jobs=1 --progress=2000</span></td><td class="num"><span lang="ja">7 分 01 秒</span><span lang="en">7 min 01 s</span></td><td class="num">1.0</td><td class="num">10</td><td class="num">99 s / 3.8 GiB</td><td class="num">82,000 / 247,701</td><td class="num">24.7</td><td class="num"><span lang="ja">未完了 (420 秒で打ち切り)</span><span lang="en">unfinished (stopped after 420 s)</span></td></tr><tr><td class="">con-ron <span class="mono muted">--jobs=4 --progress=2000</span></td><td class="num"><span lang="ja">7 分 01 秒</span><span lang="en">7 min 01 s</span></td><td class="num">3.2</td><td class="num">10</td><td class="num">102 s / 4.0 GiB</td><td class="num">96,000 / 247,701</td><td class="num">146.9</td><td class="num"><span lang="ja">未完了 (420 秒で打ち切り)</span><span lang="en">unfinished (stopped after 420 s)</span></td></tr><tr><td class="">con-ron <span class="mono muted">--trusted --progress=2000</span></td><td class="num"><span lang="ja">5 分 32 秒</span><span lang="en">5 min 32 s</span></td><td class="num">10.7</td><td class="num">18</td><td class="num">97 s / 4.8 GiB</td><td class="num">246,000 / 247,701</td><td class="num">333.3</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 330 GiB で打ち切り</span><span lang="en">stopped at 330 GiB of memory</span></span></td></tr><tr><td class="">con-leche <span class="mono muted">--progress=2000</span></td><td class="num"><span lang="ja">5 分 15 秒</span><span lang="en">5 min 15 s</span></td><td class="num">11.9</td><td class="num">148</td><td class="num">42 s / 2.4 GiB</td><td class="num">246,000 / 247,701</td><td class="num">330.4</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 330 GiB で打ち切り</span><span lang="en">stopped at 330 GiB of memory</span></span></td></tr><tr><td class="">con-leche <span class="mono muted">--jobs=1 --progress=2000</span></td><td class="num"><span lang="ja">7 分 01 秒</span><span lang="en">7 min 01 s</span></td><td class="num">1.0</td><td class="num">10</td><td class="num">43 s / 2.6 GiB</td><td class="num">82,000 / 247,701</td><td class="num">14.4</td><td class="num"><span lang="ja">未完了 (420 秒で打ち切り)</span><span lang="en">unfinished (stopped after 420 s)</span></td></tr><tr><td class="">nanoda_bin <span class="mono muted">num_threads=32</span></td><td class="num"><span lang="ja">20.1 秒</span><span lang="en">20.1 s</span></td><td class="num">11.2</td><td class="num">33</td><td class="num">–</td><td class="num">–</td><td class="num">13.1</td><td class="num"><span class="bad">✗ <span lang="ja">スタックオーバーフローで異常終了</span><span lang="en">aborted on a stack overflow</span></span></td></tr><tr><td class="">nanoda_bin <span class="mono muted">num_threads=1</span></td><td class="num"><span lang="ja">7 分 01 秒</span><span lang="en">7 min 01 s</span></td><td class="num">1.0</td><td class="num">10</td><td class="num">–</td><td class="num">–</td><td class="num">22.9</td><td class="num"><span lang="ja">未完了 (420 秒で打ち切り)</span><span lang="en">unfinished (stopped after 420 s)</span></td></tr><tr class="group"><td colspan="8"><span lang="ja">ジョブ</span><span lang="en">Job</span> <span class="mono">20261127-183448-checkers</span> — <span lang="ja">コミット</span><span lang="en">commit</span> <span class="mono">d2404cef</span> — 32 <span lang="ja">コア</span><span lang="en">cores</span>, 400 GB — <span lang="ja">エクスポート全体</span><span lang="en">the whole export</span></td></tr><tr><td class="">con-ron <span class="mono muted">--progress=1</span></td><td class="num"><span lang="ja">5 分 01 秒</span><span lang="en">5 min 01 s</span></td><td class="num">10.6</td><td class="num">18</td><td class="num">95 s / 5.1 GiB</td><td class="num">247,689 / 247,701</td><td class="num">270.3</td><td class="num"><span lang="ja">未完了 (300 秒で打ち切り)</span><span lang="en">unfinished (stopped after 300 s)</span></td></tr><tr class="group"><td colspan="8"><span lang="ja">ジョブ</span><span lang="en">Job</span> <span class="mono">20261127-184147-checkers</span> — <span lang="ja">コミット</span><span lang="en">commit</span> <span class="mono">d2404cef</span> — 32 <span lang="ja">コア</span><span lang="en">cores</span>, 400 GB — <span lang="ja">次の宣言とその依存だけのエクスポート</span><span lang="en">the export of this declaration and what it depends on</span>: <span class="mono">FFL.FirstOrder.Arithmetic.Bootstrapping.consistent_eq</span> (<span lang="ja">94MB、1,842,910 行</span><span lang="en">94MB, 1,842,910 lines</span>)</td></tr><tr><td class="">leanchecker <span class="mono muted"></span></td><td class="num"><span lang="ja">1 分 56 秒</span><span lang="en">1 min 56 s</span></td><td class="num">1.0</td><td class="num">10</td><td class="num">–</td><td class="num">–</td><td class="num">11.8</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr><tr><td class="">lean4lean <span class="mono muted"></span></td><td class="num"><span lang="ja">16.0 秒</span><span lang="en">16.0 s</span></td><td class="num">1.0</td><td class="num">17</td><td class="num">–</td><td class="num">–</td><td class="num">0.2</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr><tr><td class="">nanoda_bin <span class="mono muted">num_threads=16</span></td><td class="num"><span lang="ja">3 分 20 秒</span><span lang="en">3 min 20 s</span></td><td class="num">1.8</td><td class="num">17</td><td class="num">–</td><td class="num">–</td><td class="num">22.0</td><td class="num"><span lang="ja">未完了 (200 秒で打ち切り)</span><span lang="en">unfinished (stopped after 200 s)</span></td></tr><tr><td class="">con-ron <span class="mono muted">--progress=1</span></td><td class="num"><span lang="ja">3 分 20 秒</span><span lang="en">3 min 20 s</span></td><td class="num">2.4</td><td class="num">10</td><td class="num">5 s / 0.8 GiB</td><td class="num">13,333 / 13,334</td><td class="num">66.5</td><td class="num"><span lang="ja">未完了 (200 秒で打ち切り)</span><span lang="en">unfinished (stopped after 200 s)</span></td></tr><tr><td class="">con-ron <span class="mono muted">--trusted --progress=1</span></td><td class="num"><span lang="ja">3 分 20 秒</span><span lang="en">3 min 20 s</span></td><td class="num">2.2</td><td class="num">10</td><td class="num">4 s / 1.0 GiB</td><td class="num">13,333 / 13,334</td><td class="num">67.9</td><td class="num"><span lang="ja">未完了 (200 秒で打ち切り)</span><span lang="en">unfinished (stopped after 200 s)</span></td></tr><tr><td class="">con-leche <span class="mono muted">--progress=1</span></td><td class="num"><span lang="ja">3 分 20 秒</span><span lang="en">3 min 20 s</span></td><td class="num">2.2</td><td class="num">148</td><td class="num">3 s / 0.8 GiB</td><td class="num">13,333 / 13,334</td><td class="num">41.0</td><td class="num"><span lang="ja">未完了 (200 秒で打ち切り)</span><span lang="en">unfinished (stopped after 200 s)</span></td></tr><tr class="group"><td colspan="8"><span lang="ja">ジョブ</span><span lang="en">Job</span> <span class="mono">20261127-184147-checkers</span> — <span lang="ja">コミット</span><span lang="en">commit</span> <span class="mono">d2404cef</span> — 32 <span lang="ja">コア</span><span lang="en">cores</span>, 400 GB — <span lang="ja">次の 12 宣言とその依存だけのエクスポート</span><span lang="en">the export of these 12 declarations and what they depend on</span>: <span class="mono">FirstOrder.Arithmetic.inconsistent_unprovable, ProvabilityLogic.provabilityLogicRelativeTo_add_incon_eq, FirstOrder.Arithmetic.consistent_unprovable, FirstOrder.Arithmetic.height_union_incon_eq_one, ProvabilityLogic.trace_provabilityLogic_add_con_eq_univ, FirstOrder.Theory.instSoundOnStandardRefutabilityJeroslowOfWeakerThanSentenceORingArithmeticTheoryISigmaOfSoundOnHierarchySigmaPolarityOfNatNat, FirstOrder.Arithmetic.parameterized_diagonal, FirstOrder.Arithmetic.inconsistent_independent, FirstOrder.Arithmetic.Bootstrapping.consistent_eq, FirstOrder.Arithmetic.strictlyWeakerThan_localReflection, ProvabilityLogic.trace_provabilityLogic_add_con_self_eq, FirstOrder.Arithmetic.localReflection_Pi1_equiv_con</span> (<span lang="ja">121MB、2,352,641 行</span><span lang="en">121MB, 2,352,641 lines</span>)</td></tr><tr><td class="">leanchecker <span class="mono muted"></span></td><td class="num"><span lang="ja">2 分 06 秒</span><span lang="en">2 min 06 s</span></td><td class="num">1.0</td><td class="num">10</td><td class="num">–</td><td class="num">–</td><td class="num">11.5</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr><tr><td class="">lean4lean <span class="mono muted"></span></td><td class="num"><span lang="ja">20.0 秒</span><span lang="en">20.0 s</span></td><td class="num">1.0</td><td class="num">10</td><td class="num">–</td><td class="num">–</td><td class="num">0.7</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr><tr><td class="">nanoda_bin <span class="mono muted">num_threads=16</span></td><td class="num"><span lang="ja">2 分 45 秒</span><span lang="en">2 min 45 s</span></td><td class="num">10.8</td><td class="num">13</td><td class="num">–</td><td class="num">–</td><td class="num">151.3</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 150 GiB で打ち切り</span><span lang="en">stopped at 150 GiB of memory</span></span></td></tr><tr><td class="">con-ron <span class="mono muted">--progress=1</span></td><td class="num"><span lang="ja">1 分 42 秒</span><span lang="en">1 min 42 s</span></td><td class="num">13.3</td><td class="num">18</td><td class="num">5 s / 1.1 GiB</td><td class="num">16,817 / 16,831</td><td class="num">149.9</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 150 GiB で打ち切り</span><span lang="en">stopped at 150 GiB of memory</span></span></td></tr><tr><td class="">con-ron <span class="mono muted">--trusted --progress=1</span></td><td class="num"><span lang="ja">1 分 26 秒</span><span lang="en">1 min 26 s</span></td><td class="num">13.2</td><td class="num">18</td><td class="num">5 s / 0.9 GiB</td><td class="num">16,817 / 16,831</td><td class="num">151.0</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 150 GiB で打ち切り</span><span lang="en">stopped at 150 GiB of memory</span></span></td></tr><tr><td class="">con-leche <span class="mono muted">--progress=1</span></td><td class="num"><span lang="ja">1 分 28 秒</span><span lang="en">1 min 28 s</span></td><td class="num">13.2</td><td class="num">18</td><td class="num">4 s / 0.7 GiB</td><td class="num">16,817 / 16,831</td><td class="num">148.5</td><td class="num"><span class="bad">✗ <span lang="ja">メモリ 150 GiB で打ち切り</span><span lang="en">stopped at 150 GiB of memory</span></span></td></tr></tbody></table></div></section><section><h2><span lang="ja">ログ</span><span lang="en">Logs</span></h2><p class="muted"><span lang="ja">長いログは先頭と末尾だけを載せています。</span><span lang="en">Long logs are shown as their beginning and end only.</span></p><details class="log"><summary><span class="mono">con-leche </span> <span lang="ja">(ジョブ 20261127-172730-checkers の con-leche.log)</span><span lang="en">(con-leche.log of job 20261127-172730-checkers)</span> <span class="muted"><span lang="ja">9 行</span><span lang="en">9 lines</span> </span></summary><pre># start 1795768059.473
@@ -3511,10 +3513,328 @@ Downloaded: 9117 file(s) [attempted 9117/9117 = 100%, 690 KB/s]
 </div>
 
 <div class="panel" id="tab-fix" role="tabpanel" hidden>
-<section class="analysis"><h2><span lang="ja">Foundation 側の修正</span><span lang="en">The fix in Foundation</span></h2><div lang="ja"><p>作業中です。<span class="mono">consistent_eq</span> まわりの定義を、チェッカーが定義の展開なしに通せる形へ変更する案を検証しています。</p>
-</div><div lang="en"><p>In progress: we are testing changes to the definitions around <span class="mono">consistent_eq</span> that would let the checkers through without unfolding.</p>
-</div></section>
+<section class="analysis"><h2><span lang="ja">Foundation 側の修正</span><span lang="en">The fix in Foundation</span></h2><div lang="ja"><h3>結論</h3>
+<ul>
+<li><strong>Foundation の 5 ファイル・+23/−9 行の変更で、con-leche と con-ron がライブラリ全体 (249,306 宣言) を受理するようになりました。</strong> 定理の主張は 1 つも変えていません。修正前は、どちらも 800 GB のメモリを使い切っても終わりませんでした。</li>
+<li><strong>RIKYU 上の <span class="mono">lake check --paranoid</span> は、6 チェッカー中 4 個が合格するところまで来ました</strong> (修正前は lean4lean と Lean 本体のカーネルの 2 個)。残る不合格は 2 つです。
+  <ul>
+  <li><span class="mono">leanchecker-paranoid</span>: RIKYU の 64 KiB ページのカーネルで起動できない件で、Foundation 側では直せません (「ビルドレポート」タブ)。</li>
+  <li><span class="mono">nanoda</span>: これまで詰まっていた 12 件は通過するようになりましたが、そのあと別の宣言でスタックオーバーフローして異常終了します。原因は Foundation ではなく、Lean 本体の標準ライブラリ <span class="mono">Std.Time</span> にある証明で、Foundation 側では直せません (下の「残っていること」)。</li>
+  </ul></li>
+<li>検査全体の時間は 56 分 (未完了のまま打ち切り) から 23 分になり、プロセスメモリの最大は 399 GiB (上限) から 63 GiB になりました。1 GPU の割当で足ります。</li>
+</ul>
 
+<h3>変更内容</h3>
+<p>3 つのコミットに分けて <span class="mono">rikyu</span> ブランチに入れています (<span class="mono">710429a4</span>、<span class="mono">b0fa73f9</span>、<span class="mono">ea378d5c</span>)。上流に出す場合は、この 3 つだけを取り出せます。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ファイル</th><th>変更</th><th>ねらい</th></tr></thead>
+<tbody>
+<tr><td class="mono">FirstOrder/Incompleteness/Consistency.lean</td>
+<td><span class="mono">Theory.consistent</span> の定義を <span class="mono">.mkPi (∼provabilityPred T ⊥)</span> から <span class="mono">.mkPi T.standardProvability.con</span> に変更。<span class="mono">consistent_eq</span> を定義の直後に移して一般の言語に対して述べ、<span class="mono">consistent_val : T.consistent.val = ∼provabilityPred T ⊥</span> を追加。<span class="mono">consistent.defined</span> はこの補題で書き換える形に変更。</td>
+<td>無矛盾性の文と <span class="mono">con</span> の同一視を、定義 1 つの展開で済むようにする。元の形が必要な箇所は、明示的な等式で書き換える。</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/StandardProvability.lean</td>
+<td><span class="mono">standardProvability_con : T.standardProvability.con = ∼provabilityPred T ⊥</span> を追加。</td>
+<td><span class="mono">consistent_val</span> を 2 つの小さな等式の合成として証明するための部品。</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/FGH.lean</td>
+<td><span class="mono">fgh_theorem_con</span> の中の 1 行を、<span class="mono">simp [Theory.consistent]</span> から <span class="mono">simp [consistent_val]</span> に変更。</td>
+<td>同上。</td></tr>
+<tr><td class="mono">FirstOrder/Arithmetic/Bootstrapping/FixedPoint.lean</td>
+<td><span class="mono">parameterized_diagonal</span> の中の等式 <span class="mono">ht</span> を、<span class="mono">simp</span> ではなく補題 <span class="mono">substNumeralParams_app_quote</span> の直接適用で証明。</td>
+<td><span class="mono">simp</span> が <span class="mono">parameterizedFixedpoint</span> を展開して、大きな式のコードどうしの比較を残すのを避ける。</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/Jeroslow.lean</td>
+<td>健全性のインスタンスの最後の <span class="mono">simpa</span> を、一般の文 <span class="mono">σ</span> についての補題に切り出して適用。</td>
+<td>具体的な Jeroslow の文に対して <span class="mono">simp</span> を動かすと、その文が展開されて比較の対象になるのを避ける。</td></tr>
+</tbody></table></div>
+<p>ローカルで <span class="mono">lake build --wfail</span> (警告もエラー扱い) が通り、<span class="mono">lake exe forgive Foundation</span> (sorry と公理の監査) も <span class="mono">forgive: ok</span>、使用公理は <span class="mono">propext, Classical.choice, Quot.sound</span> のままです。</p>
+
+<h3>何が効いたのか</h3>
+<ul>
+<li><strong>部分ごとの等式はどれも安く、合成した 1 つの <span class="mono">rfl</span> だけが詰まります。</strong> 検証用の定理を 1 つずつエクスポートして con-ron にかけると、<span class="mono">mkPi</span> と <span class="mono">val</span> の展開だけの等式、<span class="mono">con</span> の展開だけの等式、否定の有無だけが違う等式は、どれも 6 秒で通りました。これらを 1 つの <span class="mono">rfl</span> にまとめた元の <span class="mono">consistent_eq</span> だけが、メモリを使い切るまで終わりません。両辺が別々の経路で正規化され、同じ巨大な式の 2 つの写しを端から比較することになるためと考えられます。</li>
+<li><strong>同じ内容でも、書き方で結果が変わります。</strong> <span class="mono">T.consistent.val = ∼provabilityPred T ⊥</span> は、単一の <span class="mono">rfl</span> でも、その場に書いた 2 つの <span class="mono">rfl</span> を <span class="mono">Eq.trans</span> でつないでも詰まり、名前のついた 2 つの補題 (<span class="mono">consistent_eq</span> と <span class="mono">standardProvability_con</span>) の合成にすると 6 秒で通りました。なぜその場の <span class="mono">rfl</span> では駄目なのかは調べていません。</li>
+<li><strong><span class="mono">simp</span> に定義を展開させて閉じる証明が、重い比較を生みます。</strong> 残りの修正はどれも、<span class="mono">simp</span> が大きな定義を展開する箇所を、小さな等式補題による明示的な書き換えか、一般の引数についての補題に置き換えたものです。</li>
+</ul>
+
+<h3>進め方</h3>
+<ul>
+<li><strong>ローカルで試行しました。</strong> 手元の計算機 (Apple M1 Ultra) で Foundation をビルドし (6 分 35 秒。RIKYU の 6 分 31 秒とほぼ同じです)、ツールチェーン同梱のチェッカーを直接動かしました。候補の証明を検証用のファイルに書き、その宣言と依存だけをエクスポートして con-ron にかけると、1 件あたり 6 秒ほどで「通る / 詰まる」が分かります。原因箇所の切り分けと書き換え案の探索は、この手順をサブエージェントに任せました。</li>
+<li><strong>途中で見落としが 1 回ありました。</strong> 最初の定義変更のあと、問題の 12 件だけを含むエクスポートで 3 つのチェッカーが通ることを確かめて先へ進みましたが、ライブラリ全体で確かめると、変更後の定義を元の形へ展開していた 2 つの証明 (<span class="mono">consistent.defined</span> と <span class="mono">fgh_theorem_con</span>) が新たに詰まっていました。これを直したのが 3 つ目のコミットです。以後は全体のエクスポートで確認しています。</li>
+<li><strong>最終確認は RIKYU で行いました。</strong> 下の表が、修正後のコミットに対する <span class="mono">lake check --paranoid</span> の結果です。途中のコミットに対する測定も、その下に載せています。</li>
+</ul>
+
+<h3>残っていること</h3>
+<ul>
+<li><strong>nanoda のスタックオーバーフロー。</strong> 原因は、Lean 本体の <span class="mono">Std.Time</span> にある <span class="mono">Std.Time.Nanosecond.Offset.toWeeks</span> の証明項です (<span class="mono">Std/Time/Date/Basic.lean:38</span>。有理数の等式 <span class="mono">(1 / 1000000000) * 604800000000000 = 86400 * 7</span> を <span class="mono">by decide +kernel</span> で示すもの)。Foundation のエクスポートには、import を通じてこの宣言が含まれます。<ul><li>エクスポートを前から切り詰める二分探索で特定し、この宣言だけのエクスポートで再現しました。nanoda は 1.6 秒でスタックオーバーフローします。スタックを大きくする環境変数 (<span class="mono">RUST_MIN_STACK</span>) を与えても、1 スレッドで実行しても変わりません。デバッガで見ると <span class="mono">whnf</span> の再帰が 10 万段を超えていました。</li><li>同じ形の <span class="mono">Week.Offset.ofNanoseconds</span> の証明も同様に落ち、<span class="mono">Week.Offset.ofMilliseconds</span> と <span class="mono">Millisecond.Offset.toWeeks</span> の証明は終わりません。</li><li>逆に、<span class="mono">Std.Time</span> のこの種の証明 348 個を公理に置き換えたエクスポートは、nanoda が 33 秒で受理しました (このとき、時間のかかる Foundation の定理 5 個も公理にしています。この 5 個は単独では 20〜53 秒で通ります)。</li></ul>つまり nanoda については、残る障害は Lean 本体のライブラリ側にあり、このツールチェーンに同梱の nanoda (0.4.17) は <span class="mono">Std.Time</span> を含むエクスポートを通せないと考えられます。報告先は Lean または nanoda です。これらの確認はローカル (macOS 版のバイナリ) で行いましたが、RIKYU でも同じメッセージで落ちています。</li>
+<li><strong><span class="mono">leanchecker-paranoid</span>。</strong> 4 KiB ページの Linux 機で、RIKYU に保存したエクスポートに対して実行する必要があります。</li>
+<li><strong>上流への反映。</strong> 変更は <span class="mono">rikyu</span> ブランチ上にあり、プルリクエストは作っていません。</li>
+</ul>
+</div><div lang="en"><h3>Conclusions</h3>
+<ul>
+<li><strong>With a change of +23/−9 lines in five files of Foundation, con-leche and con-ron accept the whole library (249,306 declarations).</strong> No statement of a theorem was changed. Before the change neither of them finished, even with 800 GB of memory.</li>
+<li><strong><span class="mono">lake check --paranoid</span> on RIKYU now has four of its six checkers accepting</strong> (before the change, two: lean4lean and Lean's own kernel). Two failures remain.
+  <ul>
+  <li><span class="mono">leanchecker-paranoid</span> cannot start under RIKYU's kernel with 64 KiB pages; nothing in Foundation can change that (see the tab "Build report").</li>
+  <li><span class="mono">nanoda</span> now gets past the twelve theorems it was stuck on, and then aborts on a stack overflow in another declaration. The cause is not in Foundation but in a proof of Lean's own standard library, <span class="mono">Std.Time</span>, and cannot be fixed from Foundation (see "What remains" below).</li>
+  </ul></li>
+<li>The check as a whole went from 56 minutes (cut short, unfinished) to 23 minutes, and its peak process memory from 399 GiB (the limit) to 63 GiB. A 1-GPU allocation is enough.</li>
+</ul>
+
+<h3>The changes</h3>
+<p>They are three commits on the <span class="mono">rikyu</span> branch (<span class="mono">710429a4</span>, <span class="mono">b0fa73f9</span>, <span class="mono">ea378d5c</span>), which can be taken on their own for upstream.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>File</th><th>Change</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td class="mono">FirstOrder/Incompleteness/Consistency.lean</td>
+<td><span class="mono">Theory.consistent</span> is defined as <span class="mono">.mkPi T.standardProvability.con</span> instead of <span class="mono">.mkPi (∼provabilityPred T ⊥)</span>. <span class="mono">consistent_eq</span> moves to right after the definition and is stated for a general language; <span class="mono">consistent_val : T.consistent.val = ∼provabilityPred T ⊥</span> is new; <span class="mono">consistent.defined</span> rewrites with it.</td>
+<td>Identifying the consistency sentence with <span class="mono">con</span> takes the unfolding of one definition. Where the old form is needed, an explicit equation rewrites to it.</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/StandardProvability.lean</td>
+<td><span class="mono">standardProvability_con : T.standardProvability.con = ∼provabilityPred T ⊥</span> is new.</td>
+<td>One of the two small equations that <span class="mono">consistent_val</span> is composed from.</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/FGH.lean</td>
+<td>One line of <span class="mono">fgh_theorem_con</span>: <span class="mono">simp [consistent_val]</span> instead of <span class="mono">simp [Theory.consistent]</span>.</td>
+<td>The same.</td></tr>
+<tr><td class="mono">FirstOrder/Arithmetic/Bootstrapping/FixedPoint.lean</td>
+<td>In <span class="mono">parameterized_diagonal</span>, the equation <span class="mono">ht</span> is the lemma <span class="mono">substNumeralParams_app_quote</span> applied directly, not a <span class="mono">simp</span>.</td>
+<td><span class="mono">simp</span> unfolded <span class="mono">parameterizedFixedpoint</span> and left a comparison between the codes of two large formulas.</td></tr>
+<tr><td class="mono">FirstOrder/Incompleteness/Jeroslow.lean</td>
+<td>The last <span class="mono">simpa</span> of the soundness instance becomes a lemma about a general sentence <span class="mono">σ</span>, which the instance applies.</td>
+<td>Run on the concrete Jeroslow sentence, <span class="mono">simp</span> unfolds that sentence and makes it part of the comparison.</td></tr>
+</tbody></table></div>
+<p>Locally, <span class="mono">lake build --wfail</span> (warnings are errors) passes, and so does <span class="mono">lake exe forgive Foundation</span>, the audit for <span class="mono">sorry</span> and axioms: <span class="mono">forgive: ok</span>, with the axioms still <span class="mono">propext, Classical.choice, Quot.sound</span>.</p>
+
+<h3>What made the difference</h3>
+<ul>
+<li><strong>Each piece of the equation is cheap; only the single <span class="mono">rfl</span> that composes them is not.</strong> Exported one at a time and given to con-ron, the equation that only unfolds <span class="mono">mkPi</span> and <span class="mono">val</span>, the one that only unfolds <span class="mono">con</span>, and the ones that differ only by the negation are each checked in 6 seconds. The original <span class="mono">consistent_eq</span>, which is all of them in one <span class="mono">rfl</span>, runs until memory is gone. Presumably the two sides get normalized along different routes, and two copies of the same huge formula are then compared from end to end.</li>
+<li><strong>The same content, written differently, behaves differently.</strong> <span class="mono">T.consistent.val = ∼provabilityPred T ⊥</span> is not finished as a single <span class="mono">rfl</span>, nor as two <span class="mono">rfl</span>s written in place and joined by <span class="mono">Eq.trans</span>; composed from two named lemmas (<span class="mono">consistent_eq</span> and <span class="mono">standardProvability_con</span>) it is checked in 6 seconds. We did not find out why the in-place form fails.</li>
+<li><strong>Proofs in which <span class="mono">simp</span> unfolds a definition and then closes the goal produce the heavy comparisons.</strong> Every other change replaces such a step by an explicit rewrite with a small equation, or by a lemma stated for a general argument.</li>
+</ul>
+
+<h3>How it was done</h3>
+<ul>
+<li><strong>The trials ran locally.</strong> Foundation was built on a local machine (Apple M1 Ultra; 6 min 35 s, about the same as RIKYU's 6 min 31 s), and the checkers bundled with the toolchain were run directly. A candidate proof goes into a scratch file; exporting that declaration with what it depends on and giving it to con-ron tells in about 6 seconds whether it is checked or stuck. Locating the heavy step and searching for a replacement, by this procedure, was delegated to subagents.</li>
+<li><strong>One thing was missed along the way.</strong> After the first change to the definition we confirmed that the three checkers accept the export of the twelve theorems, and went on. On the whole library, two proofs that unfolded the new definition back to the old form (<span class="mono">consistent.defined</span> and <span class="mono">fgh_theorem_con</span>) had become stuck in turn. The third commit fixes them, and from then on every check was made on the whole export.</li>
+<li><strong>The final check ran on RIKYU.</strong> The table below is <span class="mono">lake check --paranoid</span> on the last commit; the runs on the commits in between follow it.</li>
+</ul>
+
+<h3>What remains</h3>
+<ul>
+<li><strong>nanoda's stack overflow.</strong> The cause is the proof term of <span class="mono">Std.Time.Nanosecond.Offset.toWeeks</span> in Lean's own <span class="mono">Std.Time</span> (<span class="mono">Std/Time/Date/Basic.lean:38</span>; it proves the equation of rationals <span class="mono">(1 / 1000000000) * 604800000000000 = 86400 * 7</span> by <span class="mono">decide +kernel</span>). Foundation's export contains this declaration through its imports.<ul><li>It was located by bisecting on prefixes of the export, and reproduced on the export of this declaration alone: nanoda overflows its stack after 1.6 seconds. The environment variable that enlarges the stack (<span class="mono">RUST_MIN_STACK</span>) makes no difference, nor does running on a single thread. Under a debugger the recursion in <span class="mono">whnf</span> is more than 100,000 frames deep.</li><li>The proof of <span class="mono">Week.Offset.ofNanoseconds</span>, of the same shape, fails the same way, and those of <span class="mono">Week.Offset.ofMilliseconds</span> and <span class="mono">Millisecond.Offset.toWeeks</span> do not finish.</li><li>Conversely, with the 348 proofs of this kind in <span class="mono">Std.Time</span> replaced by axioms, nanoda accepts the export in 33 seconds (five slow theorems of Foundation were made axioms in that run too; each of them is accepted on its own in 20 to 53 seconds).</li></ul>So for nanoda what remains is in Lean's own library: the nanoda bundled with this toolchain (0.4.17) presumably cannot get through any export that contains <span class="mono">Std.Time</span>. It is something to report to Lean or to nanoda. These checks were made locally, with the macOS build of the binary; on RIKYU it fails with the same message.</li>
+<li><strong><span class="mono">leanchecker-paranoid</span></strong> has to be run on a Linux machine with 4 KiB pages, on the export saved on RIKYU.</li>
+<li><strong>Upstream.</strong> The changes are on the <span class="mono">rikyu</span> branch; no pull request has been opened.</li>
+</ul>
+</div></section>
+<section><h2><span class="mono">lake check --paranoid</span> — <span lang="ja">コミット</span><span lang="en">commit</span> <span class="mono">ea378d5c</span></h2><p><span lang="ja">ジョブ</span><span lang="en">Job</span> <span class="mono">20261127-204012-build_check</span>: <span class="bad">✗ <span lang="ja">終了コード</span><span lang="en">exit code</span> 1</span><span lang="ja">、</span><span lang="en">, </span><span lang="ja">チェッカー 6 個中 4 個が合格、経過時間 </span><span lang="en">4 of 6 checkers accepted, in </span><span lang="ja">22 分 51 秒</span><span lang="en">22 min 51 s</span><span lang="ja">。</span><span lang="en">.</span> <span class="mono"></span></p><p class="bad mono">error: Lean paranoid exited with 134</p><div class="table-wrap"><table><thead><tr><th class=""><span lang="ja">ステップ</span><span lang="en">Step</span></th><th class="num"><span lang="ja">経過時間</span><span lang="en">Elapsed</span></th><th class="num"><span lang="ja">プロセスメモリ最大 [GiB]</span><span lang="en">Process memory, peak [GiB]</span></th><th class="num"><span lang="ja">判定</span><span lang="en">Verdict</span></th></tr></thead><tbody><tr><td class=""><span lang="ja">依存の解決・ビルド確認・エクスポート</span><span lang="en">Resolving dependencies, checking the build, exporting</span></td><td class="num"><span lang="ja">1 分 05 秒</span><span lang="en">1 min 05 s</span></td><td class="num">2.6</td><td class="num"></td></tr><tr><td class="">Lean paranoid</td><td class="num"><span lang="ja">0.0 秒</span><span lang="en">0.0 s</span></td><td class="num">0.2</td><td class="num"><span class="bad">✗ <span lang="ja">失敗</span><span lang="en">failed</span></span></td></tr><tr><td class="">lean4lean</td><td class="num"><span lang="ja">4 分 01 秒</span><span lang="en">4 min 01 s</span></td><td class="num">2.0</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr><tr><td class="">nanoda</td><td class="num"><span lang="ja">4 分 23 秒</span><span lang="en">4 min 23 s</span></td><td class="num">43.9</td><td class="num"><span class="bad">✗ <span lang="ja">失敗</span><span lang="en">failed</span></span></td></tr><tr><td class="">con-leche</td><td class="num"><span lang="ja">2 分 54 秒</span><span lang="en">2 min 54 s</span></td><td class="num">36.9</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr><tr><td class="">con-ron</td><td class="num"><span lang="ja">4 分 14 秒</span><span lang="en">4 min 14 s</span></td><td class="num">62.6</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr><tr><td class="">Lean default</td><td class="num"><span lang="ja">6 分 14 秒</span><span lang="en">6 min 14 s</span></td><td class="num">12.6</td><td class="num"><span class="ok">✓ <span lang="ja">合格</span><span lang="en">accepted</span></span></td></tr></tbody></table></div><details class="log"><summary><span class="mono">check.log</span> <span lang="ja">(ジョブ 20261127-204012-build_check)</span><span lang="en">(job 20261127-204012-build_check)</span> <span class="muted"><span lang="ja">53 行</span><span lang="en">53 lines</span> </span></summary><pre># start 1795780103.300
+[     0.01] + lake check --paranoid
+[     0.03] Resolving dependencies
+[    64.95] ℹ [2559/3021] Replayed Foundation.FirstOrder.Arithmetic.HFS.Card
+[    64.95] info: Foundation/FirstOrder/Arithmetic/HFS/Card.lean:23:0: FFL.FirstOrder.Arithmetic.IsMapping.injectiveDef : { Γ := 𝚺, rank := 0 }.Semisentence 1
+[    64.95] ℹ [2869/3021] Replayed Foundation.FirstOrder.SetTheory.Recursion.Seq
+[    64.95] info: Foundation/FirstOrder/SetTheory/Recursion/Seq.lean:477:0: ∀¹ ((“#0 = #1”) 🡒 ∀¹ ((“#0 = #3”) 🡒 (“#1 ∈ #0”))) : Semiformula ?m.48 ?m.49 ?m.8
+[    64.95] info: Foundation/FirstOrder/SetTheory/Recursion/Seq.lean:479:0: ∀¹ ((“#0 = #2”) 🡒 ∀¹ ((“#0 = #2”) 🡒 ∀¹ ((“#0 = #5”) 🡒 memRelOpr.operator ![#1, #2, #0]))) : Semiformula ℒₛₑₜ ?m.25 ?m.8
+[    64.95] info: Foundation/FirstOrder/SetTheory/Recursion/Seq.lean:481:0: ∀¹
+[    64.95]   ((“#0 = #2”) 🡒
+[    64.95]     ∀¹ (Semiformula.nestFormulaeFunc kpair.dfn ![“#0 = #4”, “#0 = #4”] 🡒 (“#1 ∈ #0”))) : Semiformula ℒₛₑₜ Empty ?m.8
+[    64.95] info: Foundation/FirstOrder/SetTheory/Recursion/Seq.lean:483:0: ∀¹
+[    64.95]   ((“#0 = #2”) 🡒
+[    64.95]     ∀¹
+[    64.95]       ((“#0 = #2”) 🡒
+[    64.95]         ∀¹
+[    64.95]           (Semiformula.nestFormulaeFunc kpair.dfn ![“#0 = #5”, “#0 = #5”] 🡒
+[    64.95]             memRelOpr.operator ![#1, #2, #0]))) : Semiformula ℒₛₑₜ Empty ?m.8
+[    64.95] ℹ [2875/3021] Replayed Foundation.FirstOrder.SetTheory.Recursion.Blueprint
+[    64.95] info: Foundation/FirstOrder/SetTheory/Recursion/Blueprint.lean:26:0: fun φ ↦
+[    64.95]   Semiformula.nestFormulaeFunc φ
+[    64.95]     ((“#0 = #0”) :&gt;
+[    64.95]       (“#0 = #1”) :&gt; fun x ↦
+[    64.95]         “#0 = #(BinderNotation.finSuccItr x 3)”) : Semisentence ℒₒᵣ 3 → Semiformula ℒₒᵣ Empty (2 + 1)
+[    64.95] ℹ [2877/3021] Replayed Foundation.FirstOrder.SetTheory.TransitiveClosure
+[    64.95] info: Foundation/FirstOrder/SetTheory/TransitiveClosure.lean:26:0: itersUnionBlueprint.resultDef : SetTheorySemisentence (1 + 2)
+[    64.95] Building and exporting
+[    64.95] Running Lean paranoid kernel on solution
+[    64.97] Lean paranoid kernel rejected the solution
+[    64.97] Running lean4lean kernel on solution
+[   306.32] [anonymous]:thmDecl FFL.FirstOrder.LK.Derivation.Canonical.Forces.sound._unary.eq_def: lean4lean took 1561
+[   306.34] [anonymous]:thmDecl FFL.SecondOrder.Semiformula.hasDecEq._unary.eq_def: lean4lean took 1613
+[   306.34] checked 249308 declarations
+[   306.34] lean4lean kernel accepts the solution
+[   306.34] Running nanoda kernel on solution
+[   568.94] 
+[   568.94] thread &#x27;thread_2&#x27; (5) has overflowed its stack
+[   568.94] fatal runtime error: stack overflow, aborting
+[   569.06] nanoda kernel rejected the solution
+[   569.06] Running con-leche kernel on solution
+[   576.29] con-leche: 48 inductive blocks modelled in-process: Lean.Syntax, Lean.PersistentHashMap.Node, Lean.Meta.DiscrTree.Trie, Lean.PersistentArrayNode, Lean.PrefixTreeNode, Lean.Json, Lean.MessageData, Lean.Elab.InfoTree, Lean.Language.SnapshotTree, Lean.IR.IRType, Lean.Elab.Tactic.TacticParsedSnapshot, Lean.Meta.Grind.Arith.Linear.RingIneqCnstr, Lean.Meta.Grind.Arith.Linear.RingEqCnstr, Lean.Meta.Grind.Arith.Linear.RingDiseqCnstr, Lean.Meta.Grind.Arith.Linear.EqCnstr, Lean.Data.Trie, Lean.Compiler.LCNF.UnreachableBranches.Value, Lean.Doc.Inline, Lean.Doc.Block, Lean.Doc.Part, Lean.Level.PP.Result, Lean.Compiler.LCNF.Alt, Lean.Meta.Grind.Arith.Cutsat.EqCnstr, Lean.Language.Lean.CommandParsedSnapshot, Lean.AsyncList, Lean.Widget.TaggedText, Lean.Widget.MsgEmbed, Lean.Lsp.Ipc.ModuleHierarchy, ProofWidgets.Html, Aesop.IndexingMode, Lean.Elab.Term.Do.Code, Lean.Lsp.DocumentSymbol, Lean.Meta.Grind.Arith.CommRing.EqCnstr, Mathlib.Tactic.Translate.ArgReorder, Lean.Html, Lean.Meta.Match.Pattern, Lean.IR.Alt, Lean.Meta.Grind.AC.EqCnstr, Lean.Meta.Grind.AC.DiseqCnstr, Aesop.Frontend.RuleExpr, Lean.Parser.Tactic.MCasesPat, Aesop.Script.StepTree, Lean.Elab.Tactic.RCases.RCasesPatt, Lean.Lsp.Ipc.CallHierarchy, Lake.BuildTrace, Lean.Meta.Match.Example, Lean.Parser.Tactic.MRefinePat, _private.Lean.Elab.ConfigEval.DeriveEvalConfigItem.0.Lean.Elab.ConfigEval.HandlerTrie (2094 generated records, checked by the fold as declarations and not counted as records of the file)
+[   576.29] con-leche: 66 projection functions of non-direct structure-likes rewritten to recursor form
+[   743.41] con-leche: accepted 249306 declarations (--verified)
+[   743.42] con-leche kernel accepts the solution
+[   743.42] Running con-ron kernel on solution
+[   749.00] con-ron: 48 inductive blocks modelled in-process: Lean.Syntax, Lean.PersistentHashMap.Node, Lean.Meta.DiscrTree.Trie, Lean.PersistentArrayNode, Lean.PrefixTreeNode, Lean.Json, Lean.MessageData, Lean.Elab.InfoTree, Lean.Language.SnapshotTree, Lean.IR.IRType, Lean.Elab.Tactic.TacticParsedSnapshot, Lean.Meta.Grind.Arith.Linear.RingIneqCnstr, Lean.Meta.Grind.Arith.Linear.RingEqCnstr, Lean.Meta.Grind.Arith.Linear.RingDiseqCnstr, Lean.Meta.Grind.Arith.Linear.EqCnstr, Lean.Data.Trie, Lean.Compiler.LCNF.UnreachableBranches.Value, Lean.Doc.Inline, Lean.Doc.Block, Lean.Doc.Part, Lean.Level.PP.Result, Lean.Compiler.LCNF.Alt, Lean.Meta.Grind.Arith.Cutsat.EqCnstr, Lean.Language.Lean.CommandParsedSnapshot, Lean.AsyncList, Lean.Widget.TaggedText, Lean.Widget.MsgEmbed, Lean.Lsp.Ipc.ModuleHierarchy, ProofWidgets.Html, Aesop.IndexingMode, Lean.Elab.Term.Do.Code, Lean.Lsp.DocumentSymbol, Lean.Meta.Grind.Arith.CommRing.EqCnstr, Mathlib.Tactic.Translate.ArgReorder, Lean.Html, Lean.Meta.Match.Pattern, Lean.IR.Alt, Lean.Meta.Grind.AC.EqCnstr, Lean.Meta.Grind.AC.DiseqCnstr, Aesop.Frontend.RuleExpr, Lean.Parser.Tactic.MCasesPat, Aesop.Script.StepTree, Lean.Elab.Tactic.RCases.RCasesPatt, Lean.Lsp.Ipc.CallHierarchy, Lake.BuildTrace, Lean.Meta.Match.Example, Lean.Parser.Tactic.MRefinePat, _private.Lean.Elab.ConfigEval.DeriveEvalConfigItem.0.Lean.Elab.ConfigEval.HandlerTrie (2094 generated records, checked by the fold as declarations and not counted as records of the file)
+[   749.00] con-ron: 66 projection functions of non-direct structure-likes rewritten to recursor form
+[   994.35] con-ron: accepted 249306 declarations (--verified)
+[   997.34] con-ron kernel accepts the solution
+[   997.34] Running Lean default kernel on solution
+[  1371.24] error: Lean paranoid exited with 134
+[  1371.30] Lean default kernel accepts the solution
+# end 1795781474.596</pre></details></section><section id="fix-runs"><h2><span lang="ja">測定の一覧</span><span lang="en">The runs</span></h2><p class="muted"><span lang="ja">保存したエクスポート、またはその一部に対して、チェッカーを 1 つずつ Lake と同じ形のサンドボックス内で直接実行したもの (<span class="mono">rikyu/checkers.sbatch</span>)。時間またはプロセスメモリが上限に達したら打ち切ります。con-leche と con-ron は、全レコードを 1 スレッドで読み込む install 段階のあと、記録した検査を複数ワーカーで実行する check 段階に入ります。「install 完了」はその時刻とその時のメモリ、「済んだ検査」は終了時点の数です。</span><span lang="en">Each checker run directly, one at a time, on the saved export or on a part of it, inside a sandbox of the shape Lake uses (<span class="mono">rikyu/checkers.sbatch</span>). A run is stopped when it reaches a cap on time or on process memory. con-leche and con-ron first install every record on one thread, then run the recorded checks on several workers. "Install done" gives the time and the memory at that moment; "checks done" is the count when the run ended.</span></p><div class="table-wrap"><table><thead><tr><th class=""><span lang="ja">チェッカーと引数</span><span lang="en">Checker and arguments</span></th><th class="num"><span lang="ja">経過時間</span><span lang="en">Elapsed</span></th><th class="num"><span lang="ja">平均<br>コア数</span><span lang="en">Cores on<br>average</span></th><th class="num"><span lang="ja">スレッド数<br>(最大)</span><span lang="en">Threads<br>(peak)</span></th><th class="num"><span lang="ja">install 完了<br>(時刻 / メモリ)</span><span lang="en">Install done<br>(time / memory)</span></th><th class="num"><span lang="ja">済んだ検査<br>(終了時)</span><span lang="en">Checks done<br>(at the end)</span></th><th class="num"><span lang="ja">プロセスメモリ<br>最大 [GiB]</span><span lang="en">Process memory,<br>peak [GiB]</span></th><th class="num"><span lang="ja">結果</span><span lang="en">Result</span></th></tr></thead><tbody><tr class="group"><td colspan="8"><span lang="ja">ジョブ</span><span lang="en">Job</span> <span class="mono">20261127-200319-checkers</span> — <span lang="ja">コミット</span><span lang="en">commit</span> <span class="mono">710429a4</span> — 32 <span lang="ja">コア</span><span lang="en">cores</span>, 400 GB — <span lang="ja">エクスポート全体</span><span lang="en">the whole export</span></td></tr><tr><td class="">con-ron <span class="mono muted">--progress=1</span></td><td class="num"><span lang="ja">6 分 01 秒</span><span lang="en">6 min 01 s</span></td><td class="num">5.7</td><td class="num">18</td><td class="num">100 s / 4.6 GiB</td><td class="num">247,698 / 247,702</td><td class="num">152.1</td><td class="num"><span lang="ja">未完了 (360 秒で打ち切り)</span><span lang="en">unfinished (stopped after 360 s)</span></td></tr></tbody></table></div></section><section><h2><span lang="ja">ログ</span><span lang="en">Logs</span></h2><p class="muted"><span lang="ja">長いログは先頭と末尾だけを載せています。</span><span lang="en">Long logs are shown as their beginning and end only.</span></p><details class="log"><summary><span class="mono">con-ron --progress=1</span> <span lang="ja">(ジョブ 20261127-200319-checkers の con-ron.log)</span><span lang="en">(con-ron.log of job 20261127-200319-checkers)</span> <span class="muted"><span lang="ja">499,107 行</span><span lang="en">499,107 lines</span> <span lang="ja">(一部のみ)</span><span lang="en">(excerpt)</span></span></summary><pre># start 1795777406.764
+[     0.02] + /tmp/ffl-407645/elan/toolchains/leanprover--lean4---v4.36.0/bin/con-ron --progress=1 /tmp/ffl-407645/export.ndjson
+[     0.02] memory limit of the job: 429496729600 bytes; cap for this run: 330 GiB, 360 s
+[     5.53] con-ron: 48 inductive blocks modelled in-process: Lean.Syntax, Lean.PersistentHashMap.Node, Lean.Meta.DiscrTree.Trie, Lean.PersistentArrayNode, Lean.PrefixTreeNode, Lean.Json, Lean.MessageData, Lean.Elab.InfoTree, Lean.Language.SnapshotTree, Lean.IR.IRType, Lean.Elab.Tactic.TacticParsedSnapshot, Lean.Meta.Grind.Arith.Linear.RingIneqCnstr, Lean.Meta.Grind.Arith.Linear.RingEqCnstr, Lean.Meta.Grind.Arith.Linear.RingDiseqCnstr, Lean.Meta.Grind.Arith.Linear.EqCnstr, Lean.Data.Trie, Lean.Compiler.LCNF.UnreachableBranches.Value, Lean.Doc.Inline, Lean.Doc.Block, Lean.Doc.Part, Lean.Level.PP.Result, Lean.Compiler.LCNF.Alt, Lean.Meta.Grind.Arith.Cutsat.EqCnstr, Lean.Language.Lean.CommandParsedSnapshot, Lean.AsyncList, Lean.Widget.TaggedText, Lean.Widget.MsgEmbed, Lean.Lsp.Ipc.ModuleHierarchy, ProofWidgets.Html, Aesop.IndexingMode, Lean.Elab.Term.Do.Code, Lean.Lsp.DocumentSymbol, Lean.Meta.Grind.Arith.CommRing.EqCnstr, Mathlib.Tactic.Translate.ArgReorder, Lean.Html, Lean.Meta.Match.Pattern, Lean.IR.Alt, Lean.Meta.Grind.AC.EqCnstr, Lean.Meta.Grind.AC.DiseqCnstr, Aesop.Frontend.RuleExpr, Lean.Parser.Tactic.MCasesPat, Aesop.Script.StepTree, Lean.Elab.Tactic.RCases.RCasesPatt, Lean.Lsp.Ipc.CallHierarchy, Lake.BuildTrace, Lean.Meta.Match.Example, Lean.Parser.Tactic.MRefinePat, _private.Lean.Elab.ConfigEval.DeriveEvalConfigItem.0.Lean.Elab.ConfigEval.HandlerTrie (2094 generated records, checked by the fold as declarations and not counted as records of the file)
+[     5.53] con-ron: 66 projection functions of non-direct structure-likes rewritten to recursor form
+[     5.53] con-ron: parse done: 251398 fold records — 251390 declarations after the 8 built-in prelude records (8 stream copies of prelude records dropped) t=5.531s (parse 5.531s)
+[     5.53] con-ron: install 0/251398 basis t=5.531s
+[     5.53] con-ron: install 1/251398 basis t=5.531s
+[     5.53] con-ron: install 2/251398 basis t=5.531s
+[     5.53] con-ron: install 3/251398 basis t=5.531s
+[     5.53] con-ron: install 4/251398 basis t=5.531s
+[     5.53] con-ron: install 5/251398 basis t=5.531s
+[     5.53] con-ron: install 6/251398 inductive And t=5.531s
+[     5.53] con-ron: install 7/251398 inductive Bool t=5.531s
+[     5.53] con-ron: install 8/251398 inductive LE t=5.531s
+[     5.54] con-ron: install 9/251398 inductive LT t=5.532s
+[     5.54] con-ron: install 10/251398 def LE.le t=5.532s
+[     5.54] con-ron: install 11/251398 inductive List t=5.532s
+[     5.54] con-ron: install 12/251398 inductive Array t=5.532s
+[     5.54] con-ron: install 13/251398 def LT.lt t=5.532s
+[     5.54] con-ron: install 14/251398 inductive Nat.le t=5.532s
+[     5.54] con-ron: install 15/251398 def Nat.lt t=5.532s
+[     5.54] con-ron: install 16/251398 def instLTNat t=5.532s
+[     5.54] con-ron: install 17/251398 inductive Fin t=5.532s
+[     5.54] con-ron: install 18/251398 def outParam t=5.533s
+[     5.54] con-ron: install 19/251398 inductive HPow t=5.533s
+[     5.54] con-ron: install 20/251398 def HPow.hPow t=5.533s
+[     5.54] con-ron: install 21/251398 inductive Pow t=5.533s
+[     5.54] con-ron: install 22/251398 def Pow.pow t=5.533s
+[     5.54] con-ron: install 23/251398 def instHPow t=5.533s
+[     5.54] con-ron: install 24/251398 inductive NatPow t=5.533s
+[     5.54] con-ron: install 25/251398 def NatPow.pow t=5.533s
+[     5.54] con-ron: install 26/251398 def instPowNat t=5.533s
+[     5.54] con-ron: install 27/251398 inductive PProd t=5.533s
+[     5.54] con-ron: install 28/251398 def Nat.below t=5.533s
+[     5.54] con-ron: install 29/251398 def Nat.brecOn.go t=5.533s
+[     5.54] con-ron: install 30/251398 def Nat.brecOn t=5.533s
+[     5.54] con-ron: install 31/251398 def Unit t=5.534s
+[     5.54] con-ron: install 32/251398 inductive OfNat t=5.534s
+[     5.54] con-ron: install 33/251398 def OfNat.ofNat t=5.534s
+… (498,947 lines omitted) …
+[   131.19] con-ron: check 247583/247702 theorem Colex.instSubtractionMonoid.eq_1 t=131.191s
+[   131.20] con-ron: check 247584/247702 theorem Std.DHashMap.Internal.Raw₀.toListModel_insertManyIfNew_list t=131.192s
+[   131.20] con-ron: check 247585/247702 theorem Std.Do.Spec.monadMap_StateT t=131.192s
+[   131.20] con-ron: check 247586/247702 definition LinearOrderedCommGroupWithZero.ctorIdx t=131.192s
+[   131.20] con-ron: check 247587/247702 theorem Int.Internal.Linear.Poly.denote_div_eq_of_divAll t=131.192s
+[   131.20] con-ron: check 247588/247702 theorem Finset.Ioo_subset_Ioo_right t=131.192s
+[   131.20] con-ron: check 247589/247702 theorem Relation.TransGen.symmetric t=131.192s
+[   131.20] con-ron: check 247590/247702 definition Lean.Level.recOn t=131.192s
+[   131.20] con-ron: check 247591/247702 theorem _private.Init.Data.UInt.Bitwise.0.UInt16.neg_one_shiftLeft_or_shiftLeft._simp_1_1 t=131.192s
+[   131.20] con-ron: check 247592/247702 definition Lean.Compiler.LCNF.ReduceArity.Context.allUnused t=131.192s
+[   131.20] con-ron: check 247593/247702 definition Lean.Lsp.CreateFile.Options.recOn t=131.192s
+[   131.20] con-ron: check 247594/247702 theorem UInt16.neg_one_shiftLeft_or_shiftLeft t=131.192s
+[   131.20] con-ron: check 247595/247702 theorem TopHom.id_apply t=131.192s
+[   131.20] con-ron: check 247596/247702 opaque IO.Process.Child.kill t=131.192s
+[   131.20] con-ron: check 247597/247702 definition Aesop.BuilderName.tactic.elim t=131.192s
+[   131.20] con-ron: check 247598/247702 theorem mul_inv_eq_one₀ t=131.193s
+[   131.20] con-ron: check 247599/247702 theorem Fin.castSucc_castAdd t=131.193s
+[   131.20] con-ron: check 247600/247702 theorem Finset.inf_himp_right t=131.193s
+[   131.20] con-ron: check 247601/247702 definition _private.Mathlib.Data.Fintype.Defs.0.Mathlib.Meta.delabFinsetFilter.match_3 t=131.193s
+[   131.20] con-ron: check 247602/247702 definition _private.Mathlib.Data.Fintype.Defs.0.Mathlib.Meta.delabFinsetFilter.match_1 t=131.194s
+[   131.20] con-ron: check 247603/247702 definition Mathlib.Meta.delabFinsetFilter t=131.194s
+[   131.20] con-ron: check 247604/247702 theorem _private.Mathlib.Order.Interval.Finset.Fin.0.Fin.finsetImage_rev_Ioc._simp_1_1 t=131.194s
+[   131.20] con-ron: check 247605/247702 definition _private.Mathlib.Data.Vector.Basic.0.List.Vector.head?_toList.match_1_1 t=131.194s
+[   131.20] con-ron: check 247606/247702 theorem List.Vector.head?_toList t=131.194s
+[   131.20] con-ron: check 247607/247702 theorem Int32.instRxoIsAlwaysFinite t=131.194s
+[   131.20] con-ron: check 247608/247702 theorem Fin.finsetImage_rev_Ioc t=131.194s
+[   131.20] con-ron: check 247609/247702 theorem FFL.FirstOrder.Theory.ConsistentWith.eq_1 t=131.195s
+[   131.20] con-ron: check 247610/247702 theorem UInt8.ofFin_bitVecToFin t=131.195s
+[   131.20] con-ron: check 247611/247702 theorem div_sub&#x27; t=131.195s
+[   131.20] con-ron: check 247612/247702 definition Lean.Doc.instCoeTSyntaxConsSyntaxNodeKindMkStr5NilMkStr4_lean_12 t=131.195s
+[   131.20] con-ron: check 247613/247702 theorem Vector.range.eq_1 t=131.195s
+[   131.20] con-ron: check 247614/247702 theorem _private.Mathlib.Order.PropInstances.0.Pi.eq_top_iff_refl_of_subsingleton._simp_1_1 t=131.195s
+[   131.20] con-ron: check 247615/247702 theorem Units.inv_pos t=131.195s
+[   131.20] con-ron: check 247616/247702 theorem AdjunctiveSet.Finite.eq_1 t=131.195s
+[   131.20] con-ron: check 247617/247702 theorem ofDual_compl t=131.195s
+[   131.20] con-ron: check 247618/247702 definition Lean.Elab.Command.mkState t=131.195s
+[   131.20] con-ron: check 247619/247702 theorem Lean.Lsp.SemanticTokenModifier.static.sizeOf_spec t=131.195s
+[   131.20] con-ron: check 247620/247702 theorem Nat.bit_cases_on_inj t=131.195s
+[   131.20] con-ron: check 247621/247702 definition Plausible.Configuration.verbose t=131.195s
+[   131.20] con-ron: check 247622/247702 theorem Option.elim_none_some t=131.195s
+[   131.20] con-ron: check 247623/247702 theorem Setoid.eqvGen_idem t=131.195s
+[   131.20] con-ron: check 247624/247702 theorem Pi.eq_top_iff_refl_of_subsingleton t=131.195s
+[   131.20] con-ron: check 247625/247702 theorem lt_mabs t=131.195s
+[   131.20] con-ron: check 247626/247702 opaque Mathlib.Tactic.Translate.transformDeclRec t=131.196s
+[   131.20] con-ron: check 247627/247702 definition Mathlib.Tactic.Push.convPull____ t=131.196s
+[   131.20] con-ron: check 247628/247702 definition Lean.Literal.strVal.elim t=131.196s
+[   131.20] con-ron: check 247629/247702 definition Lean.Meta.Match.MatchEqnsExtState.map t=131.196s
+[   131.20] con-ron: check 247630/247702 theorem Int.rawCast.eq_1 t=131.196s
+[   131.20] con-ron: check 247631/247702 definition LeanSearchClient.searchTermImpl t=131.196s
+[   131.20] con-ron: check 247632/247702 theorem Lean.CodeAction.CommandCodeActionEntry.mk.injEq t=131.196s
+[   131.20] con-ron: check 247633/247702 definition Lean.Meta.DiscrTree.Trie.fold t=131.196s
+[   131.20] con-ron: check 247634/247702 definition Std.Time.PlainDateTime.instHAddOffset_2 t=131.196s
+[   131.20] con-ron: check 247635/247702 definition termℚ≥0 t=131.196s
+[   131.20] con-ron: check 247636/247702 theorem _private.Init.Data.BitVec.Bitblast.0.BitVec.bit_not_eq_not._simp_1_1 t=131.196s
+[   131.20] con-ron: check 247637/247702 theorem Std.HashMap.Raw.getD_eq_fallback t=131.196s
+[   131.20] con-ron: check 247639/247702 theorem Fin.val_sub_castPred_of_le t=131.196s
+[   131.20] con-ron: check 247638/247702 theorem _private.Init.Data.BitVec.Bitblast.0.BitVec.bit_not_eq_not._simp_1_2 t=131.196s
+[   131.20] con-ron: check 247640/247702 theorem String.Slice.Pos.next_ofSliceFrom._proof_1 t=131.196s
+[   131.20] con-ron: check 247641/247702 theorem String.Slice.Pos.next_ofSliceFrom t=131.196s
+[   131.20] con-ron: check 247642/247702 theorem FFL.FirstOrder.Theory.Proof.isComplete t=131.197s
+[   131.20] con-ron: check 247643/247702 theorem Std.DTreeMap.get!.congr_simp t=131.197s
+[   131.20] con-ron: check 247644/247702 theorem Equiv.Finset.congr_refl t=131.197s
+[   131.20] con-ron: check 247645/247702 definition PosPart.recOn t=131.197s
+[   131.20] con-ron: check 247646/247702 definition Lean.Parser.Term.assert.formatter t=131.197s
+[   131.20] con-ron: check 247647/247702 definition Mathlib.Tactic.congrM t=131.197s
+[   131.20] con-ron: check 247648/247702 theorem FFL.FirstOrder.Arithmetic.Bootstrapping.Arithmetic.quote_func_add t=131.197s
+[   131.20] con-ron: check 247649/247702 definition Lean.Doc.instAppendInline t=131.197s
+[   131.20] con-ron: check 247650/247702 theorem OrderIso.ofUnique_symm_apply t=131.197s
+[   131.20] con-ron: check 247651/247702 theorem Bool.coe_sort_true t=131.197s
+[   131.20] con-ron: check 247652/247702 theorem Lean.Meta.Grind.Arith.Linear.RingIneqCnstrProof.core.injEq t=131.198s
+[   131.20] con-ron: check 247653/247702 theorem Vector.singleton_def t=131.198s
+[   131.20] con-ron: check 247654/247702 theorem String.Slice.Pattern.Model.Pos.revSkipWhile_le_of_isLongestRevMatchAtChain t=131.198s
+[   131.20] con-ron: check 247655/247702 theorem BitVec.bit_not_eq_not t=131.198s
+[   131.20] con-ron: check 247656/247702 definition Lean.JsonRpc.Request.recOn t=131.198s
+[   131.20] con-ron: check 247657/247702 theorem Std.Rio.toList_eq_nil_iff t=131.198s
+[   131.20] con-ron: check 247658/247702 definition CoeFun.recOn t=131.198s
+[   131.20] con-ron: check 247659/247702 theorem MonoidHom.inv_comp t=131.198s
+[   131.20] con-ron: check 247660/247702 theorem Lean.Meta.Grind.Arith.Cutsat.DvdCnstrProof.reorder.injEq t=131.198s
+[   131.20] con-ron: check 247661/247702 theorem Lean.Environment.Visibility.public.sizeOf_spec t=131.199s
+[   131.20] con-ron: check 247662/247702 definition Lean.Compiler.LCNF.FindUsed.State.ctorIdx t=131.199s
+[   131.20] con-ron: check 247663/247702 definition OfScientific.ctorIdx t=131.199s
+[   131.20] con-ron: check 247664/247702 definition Lean.Meta.LazyDiscrTree.ImportData.ctorIdx t=131.199s
+[   131.20] con-ron: check 247665/247702 theorem Function.Embedding.coeWithTop.eq_1 t=131.199s
+[   131.20] con-ron: check 247666/247702 definition Lean.Parser.Tactic.Conv.enter t=131.199s
+[   131.20] con-ron: check 247667/247702 definition _private.Mathlib.Logic.Encodable.Basic.0.Encodable.skolem.match_1_1 t=131.199s
+[   131.20] con-ron: check 247668/247702 theorem Encodable.skolem t=131.199s
+[   131.20] con-ron: check 247669/247702 theorem Std.ExtTreeMap.getElem!_insertMany_list_of_mem t=131.199s
+[   131.20] con-ron: check 247670/247702 theorem Lean.Meta.DiscrTree.Key.proj.injEq t=131.199s
+[   131.20] con-ron: check 247671/247702 theorem RingEquiv.toNonUnitalRingHom_injective t=131.199s
+[   131.20] con-ron: check 247672/247702 definition Batteries.Tactic.TransRelation.implies.elim t=131.199s
+[   131.20] con-ron: check 247673/247702 theorem Set.Iio_union_Ico t=131.199s
+[   131.20] con-ron: check 247674/247702 theorem Finset.sum_eq_fold t=131.199s
+[   131.20] con-ron: check 247675/247702 theorem MulOpposite.commute_unop t=131.199s
+[   131.20] con-ron: check 247676/247702 definition FFL.Entailment.Context.term_*⊬[_]_ t=131.200s
+[   131.20] con-ron: check 247677/247702 theorem _private.Init.Data.Range.Polymorphic.NatLemmas.0.Nat.getD_toArray_ric._simp_1_1 t=131.200s
+[   131.20] con-ron: check 247678/247702 definition Mathlib.Tactic.DefEqAbuse.defeqAbuseCmd t=131.200s
+[   131.20] con-ron: check 247679/247702 definition Lean.Meta.instReprConfig_2 t=131.200s
+[   131.20] con-ron: check 247680/247702 theorem FFL.FirstOrder.Arithmetic.Bootstrapping.Language.TermRec.Construction.result_graphDef t=131.200s
+[   131.20] con-ron: check 247681/247702 theorem Nat.getD_toArray_ric t=131.200s
+[   131.20] con-ron: check 247682/247702 definition Lean.Server.RequestM.bindRequestTaskCostly t=131.201s
+[   131.20] con-ron: check 247683/247702 definition abs.unexpander t=131.201s
+[   131.20] con-ron: check 247684/247702 theorem Std.HashMap.getElem_insertManyIfNewUnit_list t=131.201s
+[   131.21] con-ron: check 247685/247702 definition Lean.Meta.Grind.Extension.addEMatchEqTheorem t=131.202s
+[   131.21] con-ron: check 247686/247702 theorem Vector.replicate_eq_append_iff t=131.202s
+[   131.21] con-ron: check 247687/247702 theorem List.pairwise_le_finRange t=131.203s
+[   131.21] con-ron: check 247688/247702 definition Lean.Lsp.SemanticTokenModifier.noConfusion t=131.203s
+[   131.21] con-ron: check 247689/247702 theorem _private.Mathlib.Order.Interval.Set.LinearOrder.0.Set.Iio_union_Ico._proof_1_1 t=131.203s
+[   131.21] con-ron: check 247690/247702 theorem _private.Init.Data.Vector.FinRange.0.Vector.finRange_reverse._proof_1_1 t=131.205s
+[   131.21] con-ron: check 247691/247702 theorem Std.ExtDHashMap.get_modify_self t=131.206s
+[   131.21] con-ron: check 247692/247702 definition _private.Init.Data.Nat.ToString.0.Nat.digitChar_ne.match_1_1 t=131.209s
+[   131.22] con-ron: check 247693/247702 theorem _private.Init.Data.Nat.Lemmas.0.Nat.sub_max_sub_left._proof_1_1 t=131.216s
+[   131.25] con-ron: check 247694/247702 theorem Nat.digitChar_ne t=131.248s
+[   167.51] con-ron: check 247695/247702 theorem FFL.FirstOrder.Arithmetic.mkSeq₁_defined t=167.504s
+[   240.18] con-ron: check 247696/247702 theorem FFL.FirstOrder.Arithmetic.Bootstrapping.IsUTerm.BV.construction._proof_4 t=240.180s
+[   241.25] con-ron: check 247697/247702 theorem FFL.FirstOrder.Arithmetic.superexp_defined t=241.248s
+[   241.38] con-ron: check 247698/247702 theorem FFL.FirstOrder.Arithmetic.Bootstrapping.TermSubst.construction._proof_2 t=241.377s
+[   360.53] watchdog: time cap of 360 s reached at 142 GiB of process memory; killing con-ron
+[   360.53] /var/spool/slurmd/job407645/slurm_script: line 90: 3553003 Killed                  bwrap --ro-bind / / --tmpfs /home --tmpfs /root --tmpfs /run/user --tmpfs /tmp --dir /tmp/home --dev /dev --proc /proc --clearenv --tmpfs /run --tmpfs /var --ro-bind &quot;$TMP&quot; &quot;$TMP&quot; --setenv PATH &quot;$PATH&quot; --setenv LEAN_ABORT_ON_PANIC 1 --setenv HOME /tmp/home --unshare-all --die-with-parent --new-session &quot;${cmd[@]}&quot;
+[   360.54] con-ron: exit code 137, peak memory of the job so far 201 GiB
+# end 1795777767.822</pre></details></section>
 </div>
 </main>
 <div id="tip" hidden></div>
