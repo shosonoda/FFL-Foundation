@@ -4,8 +4,9 @@
 Usage: report.py <run-dir> [repo-root] [--public <file>]
 
 Reads what `rikyu.sh fetch` copied (phases.jsonl, resmon.jsonl, procs.jsonl, <phase>.log, sacct.txt)
-and writes <run-dir>/report.html. `rikyu/analysis/<run>.ja.html` and `<run>.en.html`, if present, are embedded as the
-analysis section: they are the one part written by hand, and the one part kept in git. The page carries every text in Japanese
+and writes <run-dir>/report.html. The page has three tabs: the build report, the investigation of the checkers,
+and the fix in Foundation. The text at the head of each is written by hand and kept in git, as
+`rikyu/analysis/<run>.<tab>.<lang>.html` with <tab> one of build, checkers, fix and <lang> ja or en. The page carries every text in Japanese
 and in English and switches between them in the browser. The repository is only read for the import graph.
 
 With `--public`, a second copy is written to <file> for publishing: the logs name the account, the
@@ -296,6 +297,7 @@ def checker_runs():
                 return ""
 
         meta = json.loads(text("resmon.meta.json") or "{}")
+        commit = text("commit").strip()  # absent in runs made before the job recorded it: the report's own commit
         anon, threads = [], {}
         for l in text("resmon.jsonl").splitlines():
             if l.startswith("{"):
@@ -322,7 +324,7 @@ def checker_runs():
             if cfg:
                 args = "num_threads=" + str(json.loads(cfg.group(1)).get("num_threads"))
             dog = re.search(r"watchdog: (time cap of (\d+) s|process memory (\d+) GiB)", log)
-            rows.append({"run": name, "checker": p["phase"], "bin": cmd.group(1) if cmd else p["phase"], "args": args,
+            rows.append({"run": name, "commit": commit, "checker": p["phase"], "bin": cmd.group(1) if cmd else p["phase"], "args": args,
                          "wall": p["t1"] - t0, "cpu": p.get("cpu_usec", 0) / 1e6 or None, "rc": p.get("rc"),
                          "peak": max((a for t, a in anon if t0 <= t <= p["t1"] + 2), default=None),
                          "threads": max((n for t, n in threads.items() if t0 <= t <= p["t1"] + 2), default=None),
@@ -478,6 +480,70 @@ def redact(page):
     return page.replace("<!--PUBLIC-->", '<p class="muted">' + T(
         "公開用の版です。ログ中のアカウント名・課題 ID・数値 ID・IP アドレスは USER / PROJECT / ID / IP に置き換えています。",
         "This is the public copy: account names, project IDs, numeric IDs and IP addresses in the logs are replaced by USER, PROJECT, ID and IP.") + "</p>")
+
+
+def runs_table(extra):
+    """The table of checker runs, grouped by job and by the export they were given."""
+    erows, group = [], None
+    for r in extra:
+        gp = {32: 1, 64: 2, 96: 3, 144: 4}.get(r["alloc"], 1)
+        if (r["run"], r["target"]) != group:
+            group = (r["run"], r["target"])
+            n = len(r["decls"])
+            if not n:
+                what = T("エクスポート全体", "the whole export")
+            elif n == 1:
+                what = T("次の宣言とその依存だけのエクスポート", "the export of this declaration and what it depends on") + f': <span class="mono">{esc(r["decls"][0])}</span>'
+            else:
+                what = (T(f"次の {n} 宣言とその依存だけのエクスポート", f"the export of these {n} declarations and what they depend on")
+                        + f': <span class="mono">{esc(", ".join(d.replace("FFL.", "", 1) for d in r["decls"]))}</span>')
+            size = " (" + T(f'{esc(r["export"][0])}、{r["export"][1]:,} 行', f'{esc(r["export"][0])}, {r["export"][1]:,} lines') + ")" if r["export"] else ""
+            commit = f' — {T("コミット", "commit")} <span class="mono">{esc(r["commit"][:8])}</span>' if r["commit"] else ""
+            erows.append([f'{T("ジョブ", "Job")} <span class="mono">{esc(r["run"])}</span>{commit} — {r["alloc"]} {T("コア", "cores")}, {gp * 400} GB — {what}{size}'])
+        if r["rc"] == 0:
+            res = f'<span class="ok">✓ {T("合格", "accepted")}</span>'
+        elif r["watchdog"] == "memory":
+            res = f'<span class="bad">✗ {T(f"メモリ {r['cap_gb']} GiB で打ち切り", f"stopped at {r['cap_gb']} GiB of memory")}</span>'
+        elif r["watchdog"] == "time":
+            res = T(f"未完了 ({r['cap_s']} 秒で打ち切り)", f"unfinished (stopped after {r['cap_s']} s)")
+        elif r["rc"] is None:
+            res = f'<span class="bad">✗ {T("ジョブの時間切れ", "the job ran out of time")}</span>'
+        elif "overflowed its stack" in r["log"]:
+            res = f'<span class="bad">✗ {T("スタックオーバーフローで異常終了", "aborted on a stack overflow")}</span>'
+        else:
+            res = f'<span class="bad">✗ {T("終了コード", "exit code")} {r["rc"]}</span>'
+        g = r["progress"]
+        if g.get("checks"):
+            done = g["checks"] if g.get("complete") else g.get("checked", 0)
+            prog = f'{done:,} / {g["checks"]:,}'
+            inst = f'{g["install_t"]:.0f} s / {fmt_num(g.get("install_mem"))} GiB' if "install_t" in g else "–"
+        elif g.get("records"):
+            prog, inst = "–", T(f'未完了 ({g.get("installed", 0):,} / {g["records"]:,})', f'unfinished ({g.get("installed", 0):,} / {g["records"]:,})')
+        else:
+            prog = inst = "–"
+        erows.append([f'{esc(r["bin"])} <span class="mono muted">{esc(r["args"])}</span>', fmt_dur(r["wall"]),
+                      fmt_num(r["cpu"] / r["wall"]) if r["cpu"] else "–", str(r["threads"] or "–"), inst, prog,
+                      fmt_num(r["peak"]), res])
+    return table([T("チェッカーと引数", "Checker and arguments"), T("経過時間", "Elapsed"), T("平均<br>コア数", "Cores on<br>average"),
+                  T("スレッド数<br>(最大)", "Threads<br>(peak)"), T("install 完了<br>(時刻 / メモリ)", "Install done<br>(time / memory)"),
+                  T("済んだ検査<br>(終了時)", "Checks done<br>(at the end)"), T("プロセスメモリ<br>最大 [GiB]", "Process memory,<br>peak [GiB]"), T("結果", "Result")], erows)
+
+
+def runs_logs(extra):
+    out = ""
+    for r in extra:
+        what = f'{esc(r["bin"])} {esc(r["args"])}' + (f' — {esc(", ".join(d.replace("FFL.", "", 1) for d in r["decls"]))[:90]}' if r["decls"] else "")
+        out += log_block(f'<span class="mono">{what}</span> ' + T(f'(ジョブ {esc(r["run"])} の {esc(r["checker"])}.log)', f'({esc(r["checker"])}.log of job {esc(r["run"])})'), r["log"], limit=160)
+    return out
+
+
+RUNS_INTRO = T(
+    '保存したエクスポート、またはその一部に対して、チェッカーを 1 つずつ Lake と同じ形のサンドボックス内で直接実行したもの (<span class="mono">rikyu/checkers.sbatch</span>)。'
+    '時間またはプロセスメモリが上限に達したら打ち切ります。con-leche と con-ron は、全レコードを 1 スレッドで読み込む install 段階のあと、記録した検査を複数ワーカーで実行する check 段階に入ります。'
+    '「install 完了」はその時刻とその時のメモリ、「済んだ検査」は終了時点の数です。',
+    'Each checker run directly, one at a time, on the saved export or on a part of it, inside a sandbox of the shape Lake uses (<span class="mono">rikyu/checkers.sbatch</span>). '
+    'A run is stopped when it reaches a cap on time or on process memory. con-leche and con-ron first install every record on one thread, then run the recorded checks on several workers. '
+    '"Install done" gives the time and the memory at that moment; "checks done" is the count when the run ended.')
 
 
 # ---------------------------------------------------------------- main
@@ -659,7 +725,12 @@ def main():
 
     # ---- check
     related = related_runs()
+    main_commit = next((x.split()[0] for _, x in log_lines("source") if re.match(r"[0-9a-f]{40} ", x)), "")
     extra = checker_runs()
+    for r in extra:
+        r["commit"] = r["commit"] or main_commit
+    base_runs = [r for r in extra if r["commit"] == main_commit]
+    fix_runs = [r for r in extra if r["commit"] != main_commit]
     check_html = ""
     c = by_name.get("check")
     c_end = c["t1"] if c else (t_end if running and read("phase").strip() == "check" else None)
@@ -723,57 +794,6 @@ def main():
 <p>{T(f'別ジョブ (<span class="mono">{esc(plain["run"])}</span>) で、保存済みのビルドを復元して Lean 本体のカーネルだけで検査した結果:', f'In another job (<span class="mono">{esc(plain["run"])}</span>), which restored the saved build and ran Lean\'s own kernel alone:')}
 {res}{T("、経過時間 ", ", in ")}{fmt_dur(plain["wall"])}{T("。", ".")}
 <span class="mono">{esc(plain["axioms"])}</span></p>"""
-        extra_html = ""
-        if extra:
-            erows, group = [], None
-            for r in extra:
-                gp = {32: 1, 64: 2, 96: 3, 144: 4}.get(r["alloc"], 1)
-                if (r["run"], r["target"]) != group:
-                    group = (r["run"], r["target"])
-                    n = len(r["decls"])
-                    if not n:
-                        what = T("エクスポート全体", "the whole export")
-                    elif n == 1:
-                        what = T("次の宣言とその依存だけのエクスポート", "the export of this declaration and what it depends on") + f': <span class="mono">{esc(r["decls"][0])}</span>'
-                    else:
-                        what = (T(f"次の {n} 宣言とその依存だけのエクスポート", f"the export of these {n} declarations and what they depend on")
-                                + f': <span class="mono">{esc(", ".join(d.replace("FFL.", "", 1) for d in r["decls"]))}</span>')
-                    size = " (" + T(f'{esc(r["export"][0])}、{r["export"][1]:,} 行', f'{esc(r["export"][0])}, {r["export"][1]:,} lines') + ")" if r["export"] else ""
-                    erows.append([f'{T("ジョブ", "Job")} <span class="mono">{esc(r["run"])}</span> — {r["alloc"]} {T("コア", "cores")}, {gp * 400} GB — {what}{size}'])
-                if r["rc"] == 0:
-                    res = f'<span class="ok">✓ {T("合格", "accepted")}</span>'
-                elif r["watchdog"] == "memory":
-                    res = f'<span class="bad">✗ {T(f"メモリ {r['cap_gb']} GiB で打ち切り", f"stopped at {r['cap_gb']} GiB of memory")}</span>'
-                elif r["watchdog"] == "time":
-                    res = T(f"未完了 ({r['cap_s']} 秒で打ち切り)", f"unfinished (stopped after {r['cap_s']} s)")
-                elif r["rc"] is None:
-                    res = f'<span class="bad">✗ {T("ジョブの時間切れ", "the job ran out of time")}</span>'
-                elif "overflowed its stack" in r["log"]:
-                    res = f'<span class="bad">✗ {T("スタックオーバーフローで異常終了", "aborted on a stack overflow")}</span>'
-                else:
-                    res = f'<span class="bad">✗ {T("終了コード", "exit code")} {r["rc"]}</span>'
-                g = r["progress"]
-                if g.get("checks"):
-                    done = g["checks"] if g.get("complete") else g.get("checked", 0)
-                    prog = f'{done:,} / {g["checks"]:,}'
-                    inst = f'{g["install_t"]:.0f} s / {fmt_num(g.get("install_mem"))} GiB' if "install_t" in g else "–"
-                elif g.get("records"):
-                    prog, inst = "–", T(f'未完了 ({g.get("installed", 0):,} / {g["records"]:,})', f'unfinished ({g.get("installed", 0):,} / {g["records"]:,})')
-                else:
-                    prog = inst = "–"
-                erows.append([f'{esc(r["bin"])} <span class="mono muted">{esc(r["args"])}</span>', fmt_dur(r["wall"]),
-                              fmt_num(r["cpu"] / r["wall"]) if r["cpu"] else "–", str(r["threads"] or "–"), inst, prog,
-                              fmt_num(r["peak"]), res])
-            intro_ja = ('保存したエクスポート、またはその一部に対して、チェッカーを 1 つずつ Lake と同じ形のサンドボックス内で直接実行したもの (<span class="mono">rikyu/checkers.sbatch</span>)。'
-                        '時間またはプロセスメモリが上限に達したら打ち切ります。con-leche と con-ron は、全レコードを 1 スレッドで読み込む install 段階のあと、記録した検査を複数ワーカーで実行する check 段階に入ります。'
-                        '「install 完了」はその時刻とその時のメモリ、「済んだ検査」は終了時点の数です。')
-            intro_en = ('Each checker run directly, one at a time, on the saved export or on a part of it, inside a sandbox of the shape Lake uses (<span class="mono">rikyu/checkers.sbatch</span>). '
-                        'A run is stopped when it reaches a cap on time or on process memory. con-leche and con-ron first install every record on one thread, then run the recorded checks on several workers. '
-                        '"Install done" gives the time and the memory at that moment; "checks done" is the count when the run ended.')
-            extra_html = f"""
-<h3 id="checkers">{T("チェッカー単体の追加測定 (別ジョブ)", "Checkers run one at a time (other jobs)")}</h3>
-<p class="muted">{T(intro_ja, intro_en)}</p>
-{table([T("チェッカーと引数", "Checker and arguments"), T("経過時間", "Elapsed"), T("平均<br>コア数", "Cores on<br>average"), T("スレッド数<br>(最大)", "Threads<br>(peak)"), T("install 完了<br>(時刻 / メモリ)", "Install done<br>(time / memory)"), T("済んだ検査<br>(終了時)", "Checks done<br>(at the end)"), T("プロセスメモリ<br>最大 [GiB]", "Process memory,<br>peak [GiB]"), T("結果", "Result")], erows)}"""
         check_html = f"""
 <section id="check"><h2><span class="mono">{esc(check_cmd)}</span> {T("の詳細", "in detail")}</h2>
 <p class="lead">{T("サンドボックス (bubblewrap) 内で依存解決・ビルド・エクスポートを行い、エクスポートを各チェッカーで順番に検査します。チェッカーは 1 つずつ順に実行されます。下の表の CPU・メモリは 2 秒間隔のサンプルによる値です。",
@@ -784,7 +804,6 @@ def main():
 {"".join(f'<p class="bad">{esc(e)}</p>' for e in errors)}
 {plain_html}
 <div class="grid2">{add_charts("check", c_t0, c_end, ("cpu", "mem", "io", "psi"))}</div>
-{extra_html}
 </section>"""
 
     # ---- dependencies
@@ -871,22 +890,26 @@ def main():
     if related.get("diag"):
         run = esc(related["diag"]["run"])
         logs += log_block(T(f"leanchecker-paranoid の診断 (別ジョブ {run} の evidence.log)", f"Diagnosis of leanchecker-paranoid (evidence.log of job {run})"), related["diag"]["log"])
-    for r in extra:
-        what = f'{esc(r["bin"])} {esc(r["args"])}' + (f' — {esc(", ".join(d.replace("FFL.", "", 1) for d in r["decls"]))[:90]}' if r["decls"] else "")
-        logs += log_block(f'<span class="mono">{what}</span> ' + T(f'(別ジョブ {esc(r["run"])} の {esc(r["checker"])}.log)', f'({esc(r["checker"])}.log of job {esc(r["run"])})'), r["log"], limit=160)
     if related.get("plain"):
         run = esc(related["plain"]["run"])
         logs += log_block(T(f"--paranoid なしの lake check (別ジョブ {run} の check.log)", f"lake check without --paranoid (check.log of job {run})"), related["plain"]["log"])
-    def written(lang):
-        try:
-            with open(os.path.join(ROOT, "rikyu", "analysis", f"{os.path.basename(RUN)}.{lang}.html"), encoding="utf-8") as f:
-                return f.read()
-        except OSError:
-            return ""
+    def written(tab):
+        def one(lang):
+            try:
+                with open(os.path.join(ROOT, "rikyu", "analysis", f"{os.path.basename(RUN)}.{tab}.{lang}.html"), encoding="utf-8") as f:
+                    return f.read()
+            except OSError:
+                return ""
 
-    ja, en = written("ja"), written("en")
-    analysis = (f'<div lang="ja">{ja}</div><div lang="en">{en or ja}</div>' if ja or en
-                else f'<p class="muted">{T("(分析は未記入です)", "(no analysis written yet)")}</p>')
+        ja, en = one("ja"), one("en")
+        return (f'<div lang="ja">{ja}</div><div lang="en">{en or ja}</div>' if ja or en
+                else f'<p class="muted">{T("(未記入です)", "(nothing written yet)")}</p>')
+
+    def runs_section(rows, ident):
+        if not rows:
+            return ""
+        return (f'<section id="{ident}"><h2>{T("測定の一覧", "The runs")}</h2><p class="muted">{RUNS_INTRO}</p>{runs_table(rows)}</section>'
+                f'<section><h2>{T("ログ", "Logs")}</h2><p class="muted">{T("長いログは先頭と末尾だけを載せています。", "Long logs are shown as their beginning and end only.")}</p>{runs_logs(rows)}</section>')
 
     with open(os.path.join(RUN, "facts.json"), "w") as f:
         json.dump({"phases": phase_stats, "build": {k: v for k, v in facts.items() if k != "check"}, "check": ck, "elapsed": elapsed,
@@ -895,7 +918,8 @@ def main():
     page = TEMPLATE
     for key, val in {
         "%RUN%": esc(os.path.basename(RUN)), "%BADGES%": build_badge + check_badge, "%TILES%": tiles_html,
-        "%ANALYSIS%": analysis,
+        "%ANALYSIS_BUILD%": written("build"), "%ANALYSIS_CHECKERS%": written("checkers"), "%ANALYSIS_FIX%": written("fix"),
+        "%CHECKER_RUNS%": runs_section(base_runs, "checker-runs"), "%FIX_RUNS%": runs_section(fix_runs, "fix-runs"),
         "%PHASES%": phase_table, "%OVERVIEW%": overview, "%BUILD%": build_html, "%CHECK%": check_html, "%DEPS%": deps_html,
         "%ENV%": table([T("項目", "Item"), T("内容", "Value")], env_rows, num_from=9), "%LOGS%": logs,
         "%GPU%": T(f"GPU 使用率の最大値は {gpu_util:.0f}% でした (30 秒ごとに nvidia-smi で記録)。", f"The GPU was at most {gpu_util:.0f}% busy (recorded with nvidia-smi every 30 s).") if gpu_util is not None else "",
@@ -953,6 +977,11 @@ p { margin: 8px 0; max-width: 78ch; }
 .langs button { font: inherit; font-size: 13px; padding: 4px 14px; border: 0; background: transparent; color: var(--ink2); cursor: pointer; }
 .langs button[aria-pressed="true"] { background: var(--s1); color: #ffffff; font-weight: 600; }
 .langs button:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 18px 0 0; border-bottom: 1px solid var(--axis); }
+.tabs button { font: inherit; font-size: 15px; padding: 8px 16px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: transparent; color: var(--ink2); cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--s1); }
+.tabs button:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; }
+.panel[hidden] { display: none; }
 .badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
 .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-weight: 600; font-size: 14px; }
 .badge.ok::first-letter, .ok { color: var(--good-ink); }
@@ -1015,6 +1044,14 @@ a { color: var(--s1); }
 <h1><span lang="ja">RIKYU ビルドレポート — FormalizedFormalLogic/Foundation</span><span lang="en">RIKYU build report — FormalizedFormalLogic/Foundation</span></h1>
 <div class="muted"><span lang="ja">実行</span><span lang="en">Run</span> <span class="mono">%RUN%</span></div>
 <!--PUBLIC-->
+</header>
+<div class="tabs" role="tablist">
+<button type="button" role="tab" data-tab="build" aria-selected="true"><span lang="ja">ビルドレポート</span><span lang="en">Build report</span></button>
+<button type="button" role="tab" data-tab="checkers" aria-selected="false"><span lang="ja">チェッカーの調査</span><span lang="en">The checkers</span></button>
+<button type="button" role="tab" data-tab="fix" aria-selected="false"><span lang="ja">Foundation 側の修正</span><span lang="en">The fix in Foundation</span></button>
+</div>
+
+<div class="panel" id="tab-build" role="tabpanel">
 <div class="badges">%BADGES%</div>
 <div class="tiles">%TILES%</div>
 <nav>
@@ -1027,9 +1064,8 @@ a { color: var(--s1); }
 <a href="#env"><span lang="ja">実行環境</span><span lang="en">Environment</span></a>
 <a href="#logs"><span lang="ja">ログ</span><span lang="en">Logs</span></a>
 </nav>
-</header>
 
-<section id="analysis" class="analysis"><h2><span lang="ja">分析: 性能とボトルネック</span><span lang="en">Analysis: performance and bottlenecks</span></h2>%ANALYSIS%</section>
+<section id="analysis" class="analysis"><h2><span lang="ja">分析: 性能とボトルネック</span><span lang="en">Analysis: performance and bottlenecks</span></h2>%ANALYSIS_BUILD%</section>
 
 <section id="phases"><h2><span lang="ja">フェーズ別リソース</span><span lang="en">Resources by phase</span></h2>
 <p class="muted"><span lang="ja">CPU 時間はジョブの cgroup (cpu.stat) のフェーズ前後の差分。メモリ・I/O は 2 秒間隔のサンプルから集計 (短いフェーズは「–」)。
@@ -1055,6 +1091,17 @@ aggregated from samples taken every 2 s (a dash for phases too short to sample).
 <section id="logs"><h2><span lang="ja">ログ</span><span lang="en">Logs</span></h2>
 <p class="muted"><span lang="ja">各行の先頭の数値はフェーズ開始からの秒数です。長いログは先頭と末尾だけを載せています。</span><span lang="en">The number at the start of each line is the time in seconds since the phase began. Long logs are shown as their beginning and end only.</span></p>
 %LOGS%</section>
+</div>
+
+<div class="panel" id="tab-checkers" role="tabpanel" hidden>
+<section class="analysis"><h2><span lang="ja">nanoda・con-leche・con-ron が完走しない理由</span><span lang="en">Why nanoda, con-leche and con-ron do not finish</span></h2>%ANALYSIS_CHECKERS%</section>
+%CHECKER_RUNS%
+</div>
+
+<div class="panel" id="tab-fix" role="tabpanel" hidden>
+<section class="analysis"><h2><span lang="ja">Foundation 側の修正</span><span lang="en">The fix in Foundation</span></h2>%ANALYSIS_FIX%</section>
+%FIX_RUNS%
+</div>
 </main>
 <div id="tip" hidden></div>
 <script type="application/json" id="data">%DATA%</script>
@@ -1209,6 +1256,23 @@ document.querySelectorAll("[data-tip-ja]").forEach(row => {
   row.addEventListener("pointerleave", () => { tip.hidden = true; });
   row.addEventListener("blur", () => { tip.hidden = true; });
 });
+function showTab(name, push) {
+  if (!document.getElementById("tab-" + name)) name = "build";
+  document.querySelectorAll(".panel").forEach(p => { p.hidden = p.id !== "tab-" + name; });
+  document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  if (push) history.replaceState(null, "", "#" + name);
+}
+// A link may point at a tab (#checkers) or at something inside one (#checker-runs): open the tab it is in.
+function followHash() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (!id) return;
+  if (document.getElementById("tab-" + id)) { showTab(id, false); return; }
+  const target = document.getElementById(id), panel = target && target.closest(".panel");
+  if (panel) { showTab(panel.id.slice(4), false); target.scrollIntoView(); }
+}
+document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab, true)));
+addEventListener("hashchange", followHash);
+followHash();
 let saved = null;
 try { saved = localStorage.getItem("rikyu-report-lang"); } catch (e) { /* storage may be unavailable */ }
 const asked = new URLSearchParams(location.search).get("lang");

@@ -29,6 +29,7 @@ export MATHLIB_CACHE_DIR=$TMP/mathlib-ltar
 export MATHLIB_NO_CACHE_ON_UPDATE=1
 export PATH=$TMP/bin:$ELAN_HOME/bin:$PATH
 mkdir -p "$RUN" "$TMP/bin"
+[ -z "${FFL_COMMIT:-}" ] || echo "$FFL_COMMIT" > "$RUN/commit"
 
 # The cgroup of the whole job: its cpu.stat counts every process of the job and nothing else.
 CG=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup | sed -E 's#(/job_[0-9]+).*#\1#')
